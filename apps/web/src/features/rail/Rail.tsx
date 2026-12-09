@@ -12,10 +12,12 @@ interface Station { station_id: string; name: string; city_name: string | null }
 function StationInput({ label, value, onChange }: { label: string; value: Station | null; onChange: (s: Station | null) => void }) {
   const [q, setQ] = useState(value?.name ?? "");
   const [open, setOpen] = useState(false);
+  const [term, setTerm] = useState(q.trim());
   useEffect(() => { if (value) setQ(value.name); }, [value?.station_id]); // eslint-disable-line
+  useEffect(() => { const t = setTimeout(() => setTerm(q.trim()), 250); return () => clearTimeout(t); }, [q]);
   const res = useQuery({
-    queryKey: ["stations", q], enabled: open && q.trim().length >= 1, retry: false, staleTime: 3600_000,
-    queryFn: () => api.get<{ stations: Station[] }>(`/api/rail/stations?${qs({ q: q.trim() })}`),
+    queryKey: ["stations", term], enabled: open && term.length >= 1, retry: false, staleTime: 3600_000,
+    queryFn: () => api.get<{ stations: Station[] }>(`/api/rail/stations?${qs({ q: term })}`),
   });
   return (
     <div className="relative">
@@ -25,7 +27,7 @@ function StationInput({ label, value, onChange }: { label: string; value: Statio
       {value && <p className="text-[11px] text-muted mt-0.5">공식 역 ID {value.station_id}</p>}
       {open && q.trim() && (
         <div className="absolute z-20 left-0 right-0 mt-1 card max-h-56 overflow-y-auto shadow-lg">
-          {res.isLoading && <p className="p-3 text-sm text-muted">찾는 중…</p>}
+          {(res.isLoading || term !== q.trim()) && !res.data && <p className="p-3 text-sm text-muted">찾는 중…</p>}
           {res.error && <p className="p-3 text-sm text-bad">{(res.error as ApiError).message}</p>}
           {res.data?.stations.length === 0 && <p className="p-3 text-sm text-muted">일치하는 공식 역이 없어요.</p>}
           {res.data?.stations.map((s) => (

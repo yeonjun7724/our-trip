@@ -7,12 +7,16 @@ could not be read during development (404), so nothing about them is hard-coded.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from .. import db as db_module
 from ..config import KST
+from ..db import get_engine
 from ..errors import AppError
 from ..models import ItineraryItem, RailReservation, RailStation, Trip, TripDay
 from ..providers import tago_train
@@ -20,6 +24,7 @@ from ..providers.base import AuthFailed, BadRequest, NoData, NotConfigured, Prov
 
 KORAIL_URL = "https://www.korail.com"
 STATION_TTL = timedelta(days=7)
+log = logging.getLogger("ourtrip.rail")
 
 
 def provider_error(exc: ProviderError) -> AppError:
@@ -35,52 +40,94 @@ def provider_error(exc: ProviderError) -> AppError:
     return AppError(502, "RAIL_UPSTREAM_ERROR", "열차정보 서비스가 응답하지 않아요. 잠시 후 다시 시도해 주세요.")
 
 
+_refresh_lock = asyncio.Lock()
+_bg_refresh: asyncio.Task | None = None
+
+
 async def refresh_stations(db: Session) -> int:
+    """Download every city's station list, then write it in one short transaction.
+    Network calls happen before any DB write so no connection is held while waiting on TAGO."""
     try:
         cities = await tago_train.city_codes()
-        n = 0
-        for c in cities:
-            try:
-                stations = await tago_train.stations_in_city(c["city_code"])
-            except NoData:
-                continue
-            for s in stations:
-                row = db.get(RailStation, s["station_id"])
-                if row is None:
-                    row = RailStation(station_id=s["station_id"])
-                    db.add(row)
-                row.name = s["name"]
-                row.city_code = c["city_code"]
-                row.city_name = c["city_name"]
-                row.source = "TAGO"
-                row.fetched_at = datetime.now(timezone.utc)
-                n += 1
-        db.commit()
-        return n
     except ProviderError as exc:
         raise provider_error(exc) from exc
+    fetched: list[tuple[dict, list[dict]]] = []
+    last_err: ProviderError | None = None
+    for c in cities:
+        try:
+            fetched.append((c, await tago_train.stations_in_city(c["city_code"])))
+        except NoData:
+            continue
+        except ProviderError as exc:  # one bad city should not throw away the rest
+            last_err = exc
+    if not any(st for _, st in fetched):
+        if last_err is not None:
+            raise provider_error(last_err) from last_err
+        return 0
+    now = datetime.now(timezone.utc)
+    existing = {r.station_id: r for r in db.scalars(select(RailStation)).all()}
+    n = 0
+    for c, stations in fetched:
+        for s in stations:
+            row = existing.get(s["station_id"])
+            if row is None:
+                row = existing[s["station_id"]] = RailStation(station_id=s["station_id"])
+                db.add(row)
+            row.name = s["name"]
+            row.city_code = c["city_code"]
+            row.city_name = c["city_name"]
+            row.source = "TAGO"
+            row.fetched_at = now
+            n += 1
+    db.commit()
+    return n
+
+
+def _latest(db: Session) -> datetime | None:
+    v = db.scalar(select(RailStation.fetched_at).order_by(RailStation.fetched_at.desc()).limit(1))
+    return v if v is None or v.tzinfo else v.replace(tzinfo=timezone.utc)
+
+
+def _stale(latest: datetime | None) -> bool:
+    return latest is None or datetime.now(timezone.utc) - latest > STATION_TTL
+
+
+async def _refresh_single_flight(db: Session) -> None:
+    """Only one refresh at a time; callers that waited re-check and skip if it already happened."""
+    async with _refresh_lock:
+        if _stale(_latest(db)):
+            await refresh_stations(db)
+
+
+async def _refresh_in_background() -> None:
+    get_engine()
+    db = db_module._SessionLocal()
+    try:
+        await _refresh_single_flight(db)
+    except Exception:  # noqa: BLE001 — stale list keeps serving; next search retries
+        log.warning("background station refresh failed", exc_info=True)
+    finally:
+        db.close()
 
 
 async def search_stations(db: Session, q: str) -> dict:
-    latest = db.scalar(select(RailStation.fetched_at).order_by(RailStation.fetched_at.desc()).limit(1))
-    refreshed = False
-    if (latest is None or (datetime.now(timezone.utc) - (latest if latest.tzinfo else latest.replace(tzinfo=timezone.utc))) > STATION_TTL) \
-            and tago_train.runtime.usable:
-        try:
-            await refresh_stations(db)
-            refreshed = True
-        except AppError:
-            if latest is None:
-                raise
-    if latest is None and not refreshed and not tago_train.runtime.usable:
+    global _bg_refresh
+    latest = _latest(db)
+    if _stale(latest) and tago_train.runtime.usable:
+        if latest is None:
+            # nothing to show yet: wait for the (single) first download
+            await _refresh_single_flight(db)
+        elif _bg_refresh is None or _bg_refresh.done():
+            # serve the old list now; refresh without making the user wait
+            _bg_refresh = asyncio.create_task(_refresh_in_background())
+    elif latest is None and not tago_train.runtime.usable:
         raise provider_error(NotConfigured("TAGO"))
     stmt = select(RailStation)
     if q:
         stmt = stmt.where(or_(RailStation.name.contains(q.strip()), RailStation.station_id == q.strip()))
     rows = db.scalars(stmt.order_by(RailStation.name).limit(40)).all()
-    fetched = db.scalar(select(RailStation.fetched_at).order_by(RailStation.fetched_at.desc()).limit(1))
     return {"stations": [{"station_id": r.station_id, "name": r.name, "city_name": r.city_name} for r in rows],
-            "source": "TAGO", "fetched_at": fetched}
+            "source": "TAGO", "fetched_at": _latest(db)}
 
 
 def _filter(trains: list[dict], from_hour: int | None, to_hour: int | None, train_type: str | None) -> list[dict]:
