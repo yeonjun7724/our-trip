@@ -7,6 +7,7 @@ attribution; we store the chosen coordinate with coordinate_source=OSM_NOMINATIM
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 
 import httpx
@@ -56,3 +57,41 @@ async def search(q: str, city: str | None) -> list[dict]:
             "category": h.get("category"), "type": h.get("type")} for h in r.json()]
     _cache[key] = (time.time(), out)
     return out
+
+
+# ---------------- automatic lookup for places saved without a position ----------------
+
+_SUFFIX = re.compile(r"\s*(\(.*?\)|본점|직영점)$")
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[\s·\-_()\[\]'\".,]", "", s or "").lower()
+
+
+def query_variants(name: str) -> list[str]:
+    """Name as typed, without spaces, and without a branch suffix ("…본점", "…해운대점", "(…)")."""
+    base = name.strip()
+    out = [base, base.replace(" ", "")]
+    if base.endswith("점") and not base.endswith("본점") and " " in base:
+        out.append(base[:-1].strip())  # "스타벅스 해운대점" -> "스타벅스 해운대" keeps the branch area
+    core = _SUFFIX.sub("", base).strip()
+    if len(core) >= 2:
+        out += [core, core.replace(" ", "")]
+    return list(dict.fromkeys(q for q in out if len(q) >= 2))
+
+
+def _similar(query: str, hit: dict) -> bool:
+    q = _norm(query)
+    names = [_norm(hit.get("name") or ""), _norm((hit.get("display_name") or "").split(",")[0])]
+    return any(n and (q in n or n in q) and min(len(n), len(q)) >= 2 for n in names)
+
+
+async def locate(name: str, city: str | None) -> dict | None:
+    """Best OSM match for a saved place name inside its city, or None.
+    Only results whose name actually matches are accepted — never the nearest guess."""
+    for q in query_variants(name):
+        hits = await search(q, city)
+        for h in hits:
+            if _similar(q, h):
+                return h
+    return None

@@ -32,13 +32,21 @@ class ExpenseIn(BaseModel):
     paid_by: str | None = None
     split_member_ids: list[str] | None = None
     day_number: int | None = Field(default=None, ge=1, le=14)
+    place_id: str | None = None
+
+
+def _check_place(db: Session, trip, place_id: str | None) -> None:
+    if place_id is not None:
+        p = db.get(Place, place_id)
+        if p is None or p.trip_id != trip.id:
+            raise AppError(422, "INVALID_PLACE", "장소를 확인해 주세요.")
 
 
 def _expense_out(e: Expense, names: dict[str, str]) -> dict:
     return {"id": e.id, "title": e.title, "amount": e.amount, "category": e.category, "paid_by": e.paid_by,
             "paid_by_name": names.get(e.paid_by or ""), "split_member_ids": e.split_member_ids,
             "split_names": [names.get(m, "?") for m in e.split_member_ids], "day_number": e.day_number,
-            "created_at": e.created_at}
+            "place_id": e.place_id, "place_name": e.place.name if e.place else None, "created_at": e.created_at}
 
 
 def settle(expenses: list[Expense], member_ids: list[str]) -> dict:
@@ -104,11 +112,14 @@ def add_expense(trip_id: str, body: ExpenseIn, member: TripMember = Depends(curr
     if payer not in ids or any(m not in ids for m in split):
         raise AppError(422, "INVALID_MEMBER", "참여자를 확인해 주세요.")
     _check_day(trip, body.day_number)
+    _check_place(db, trip, body.place_id)
     e = Expense(trip_id=trip.id, title=body.title.strip(), amount=body.amount, category=body.category, paid_by=payer,
-                split_member_ids=list(dict.fromkeys(split)), day_number=body.day_number, created_by=member.id)
+                split_member_ids=list(dict.fromkeys(split)), day_number=body.day_number, place_id=body.place_id,
+                created_by=member.id)
     db.add(e)
     log_activity(db, member, "EXPENSE_ADDED", f"{member.nickname}님이 '{e.title}' {e.amount:,}원을 기록했어요")
     db.commit()
+    db.refresh(e)
     return _expense_out(e, {m.id: m.nickname for m in trip.members})
 
 
@@ -131,10 +142,13 @@ def update_expense(expense_id: str, body: ExpenseIn, member: TripMember = Depend
     if payer not in ids or any(m not in ids for m in split):
         raise AppError(422, "INVALID_MEMBER", "참여자를 확인해 주세요.")
     _check_day(trip, body.day_number)
+    _check_place(db, trip, body.place_id)
+    e.place_id = body.place_id
     e.title, e.amount, e.category, e.paid_by = body.title.strip(), body.amount, body.category, payer
     e.split_member_ids, e.day_number = list(dict.fromkeys(split)), body.day_number
     log_activity(db, member, "EXPENSE_UPDATED", f"{member.nickname}님이 '{e.title}' 지출을 수정했어요")
     db.commit()
+    db.refresh(e)
     return _expense_out(e, {m.id: m.nickname for m in trip.members})
 
 

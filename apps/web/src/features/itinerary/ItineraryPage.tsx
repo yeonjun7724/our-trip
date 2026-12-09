@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/services/api";
 import { CATEGORY_ICON, CITY_COLOR, km, md, minutes, MODE_LABEL, PROVIDER_LABEL } from "@/services/format";
 import { useItinerary, usePlaces, useTripId, useTripMutation } from "@/services/queries";
-import type { ItineraryDay, Leg, RouteOption, TimelineEntry, TransitResult } from "@/services/types";
+import type { ItineraryDay, Leg, Place, RouteOption, TimelineEntry, TransitResult } from "@/services/types";
+import { naverMapUrl } from "@/services/naver";
+import { ExpenseSheet, useExpenses, won, type Expense, type SheetState } from "@/features/together/ExpensesPage";
 import { EmptyState, ErrorState, Header, InlineError, ListSkeleton, Notice, Sheet, SourceBadge } from "@/components/ui";
 import TransitResults from "@/features/transit/TransitResults";
 import Icon, { type IconName } from "@/components/Icon";
@@ -47,9 +50,10 @@ function LegRow({ leg, onTransit }: { leg: Leg; onTransit?: () => void }) {
   );
 }
 
-function Entry({ e, prev, idx, count, onMove, onRemove, onTransit }: {
-  e: TimelineEntry; prev: TimelineEntry | null; idx: number; count: number;
+function Entry({ e, prev, idx, count, place, spent, onMove, onRemove, onTransit, onNote }: {
+  e: TimelineEntry; prev: TimelineEntry | null; idx: number; count: number; place?: Place; spent: number;
   onMove: (d: -1 | 1) => void; onRemove: () => void; onTransit: (from: TimelineEntry | null, to: TimelineEntry) => void;
+  onNote: () => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [fixTime, setFixTime] = useState(e.start ?? "12:00");
@@ -80,7 +84,15 @@ function Entry({ e, prev, idx, count, onMove, onRemove, onTransit }: {
         </button>
         <div className={`flex-1 min-w-0 card p-4 transition-opacity ${visited ? "opacity-60" : ""} ${rail ? "!bg-[#F9FAFB] ring-1 ring-line" : ""}`}>
           <div className="flex items-start gap-2">
-            <p className={`font-bold flex-1 min-w-0 ${visited ? "line-through" : ""}`}>{rail ? e.name : `${CATEGORY_ICON[e.category ?? ""] ?? "📍"} ${e.name}`}</p>
+            {rail || !place ? (
+              <p className={`font-bold flex-1 min-w-0 ${visited ? "line-through" : ""}`}>{rail ? e.name : `${CATEGORY_ICON[e.category ?? ""] ?? "📍"} ${e.name}`}</p>
+            ) : (
+              <a href={naverMapUrl(place)} target="_blank" rel="noreferrer" aria-label={`${e.name} 네이버 지도에서 보기`}
+                className={`font-bold flex-1 min-w-0 active:opacity-60 ${visited ? "line-through" : ""}`}>
+                {CATEGORY_ICON[e.category ?? ""] ?? "📍"} {e.name}
+                <span className="ml-1.5 inline-flex items-center align-[2px] rounded-[5px] bg-[#03C75A] text-white text-[10px] font-extrabold px-1 leading-[16px]">N 지도</span>
+              </a>
+            )}
             <button className="tap -m-2 flex items-center justify-center text-muted" aria-label="더보기" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" size={18} /></button>
           </div>
           {rail ? (
@@ -98,10 +110,15 @@ function Entry({ e, prev, idx, count, onMove, onRemove, onTransit }: {
               <div className="flex flex-wrap gap-1 mt-1">
                 <span className="chip bg-sand text-navy-soft"><Icon name="clock" size={12} /> {minutes(e.stay_minutes)}</span>
                 {e.is_fixed && <span className="chip bg-navy text-white">📌 {e.start} 고정</span>}
-                {!e.has_location && <span className="chip bg-[#FFF3E0] text-warn">위치 미정</span>}
+                {!e.has_location && <Link to={`/?place=${e.place_id}`} className="chip bg-[#FFF3E0] text-warn">위치 미정 ›</Link>}
                 {e.start && !e.is_fixed && <span className="chip bg-[#FFF3E0] text-warn">추정 시각</span>}
               </div>
               {e.conflict && <p className="text-xs text-bad mt-1">⚠ {e.conflict}</p>}
+              <button onClick={onNote} className="mt-2 w-full text-left rounded-[12px] bg-[#F9FAFB] px-3 py-2 active:bg-line">
+                {place?.memo ? <p className="text-[13px] text-navy-soft line-clamp-2 whitespace-pre-line">📝 {place.memo}</p>
+                  : <p className="text-[13px] text-muted">📝 메모 남기기</p>}
+                <p className={`text-[13px] mt-0.5 font-semibold num ${spent ? "text-coral" : "text-muted"}`}>💸 {spent ? `${won(spent)} 썼어요` : "쓴 돈 기록하기"}</p>
+              </button>
             </>
           )}
           {menu && (
@@ -137,6 +154,16 @@ function DayView({ day }: { day: ItineraryDay }) {
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [transitFor, setTransitFor] = useState<{ from: TimelineEntry | null; to: TimelineEntry } | null>(null);
   const [tRes, setTRes] = useState<TransitResult | null>(null);
+  const [noteFor, setNoteFor] = useState<Place | null>(null);
+  const expenses = useExpenses(tripId).data?.expenses ?? [];
+  const spentAt = (placeId?: string) => placeId ? expenses.filter((x) => x.place_id === placeId).reduce((s, x) => s + x.amount, 0) : 0;
+  const locate = useTripMutation((ids: string[]) => api.post<LocateRes>(`/api/trips/${tripId}/places/auto-locate`, { place_ids: ids }));
+  const findLocations = (ids: string[]) => locate.mutateAsync(ids).then((r) => {
+    toast(r.located.length ? `${r.located.length}곳 위치를 찾았어요${r.missing.length ? ` · ${r.missing.length}곳은 지도에서 직접 찍어 주세요` : ""}`
+      : "OSM에서 이름이 같은 곳을 못 찾았어요. 지도에서 직접 찍어 주세요");
+    return r;
+  });
+  const unlocated = day.entries.filter((e) => e.kind === "PLACE" && !e.has_location);
 
   const write = useTripMutation((ids: { item_id?: string; place_id?: string }[]) =>
     api.post(`/api/trips/${tripId}/itinerary`, { day_id: day.id, base_version: day.version, items: ids }));
@@ -158,12 +185,20 @@ function DayView({ day }: { day: ItineraryDay }) {
     if (!e) return day.lodging ? places.find((p) => p.id === day.lodging!.id) : null;
     return e.kind === "PLACE" ? places.find((p) => p.id === e.place_id) : null;
   };
-  const openTransit = (from: TimelineEntry | null, to: TimelineEntry) => {
+  const openTransit = async (from: TimelineEntry | null, to: TimelineEntry) => {
     setTransitFor({ from, to }); setTRes(null);
     const a = where(from), b = to.kind === "PLACE" ? places.find((p) => p.id === to.place_id) : null;
-    if (a?.has_location && b?.has_location) {
-      transit.mutate({ origin: { lat: a.latitude, lon: a.longitude, label: a.name }, destination: { lat: b.latitude, lon: b.longitude, label: b.name } });
+    if (!a || !b) return;
+    let pa = a.has_location ? { lat: a.latitude!, lon: a.longitude! } : null;
+    let pb = b.has_location ? { lat: b.latitude!, lon: b.longitude! } : null;
+    if (!pa || !pb) {
+      // 위치 미정이면 먼저 OSM에서 찾아본 뒤 바로 경로를 조회
+      const r = await findLocations([...(!pa ? [a.id] : []), ...(!pb ? [b.id] : [])]).catch(() => null);
+      const got = (id: string) => r?.located.find((x) => x.id === id);
+      pa = pa ?? (got(a.id) ? { lat: got(a.id)!.lat, lon: got(a.id)!.lon } : null);
+      pb = pb ?? (got(b.id) ? { lat: got(b.id)!.lat, lon: got(b.id)!.lon } : null);
     }
+    if (pa && pb) transit.mutate({ origin: { ...pa, label: a.name }, destination: { ...pb, label: b.name } });
   };
   const entryName = (id: string) => day.entries.find((e) => e.item_id === id)?.name ?? "?";
 
@@ -183,6 +218,15 @@ function DayView({ day }: { day: ItineraryDay }) {
         </div>
       </div>
       <InlineError error={dayPatch.error} />
+      {unlocated.length > 0 && (
+        <div className="card p-4 flex items-center gap-3">
+          <span className="text-2xl">📍</span>
+          <p className="flex-1 min-w-0 text-[14px]"><b>위치 미정 {unlocated.length}곳</b><br /><span className="text-[12px] text-muted">위치를 찾아야 이동 방법을 조회할 수 있어요</span></p>
+          <button className="btn btn-primary !min-h-10 text-[13px] shrink-0" disabled={locate.isPending}
+            onClick={() => findLocations(unlocated.map((e) => e.place_id!)).catch(() => undefined)}>{locate.isPending ? "찾는 중…" : "위치 찾기"}</button>
+        </div>
+      )}
+      <InlineError error={locate.error} />
       {day.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
       {day.entries.length === 0 ? (
         <EmptyState icon="🗓️" title="이 날 일정이 비어 있어요" body="아래 미배정 장소에서 넣거나 위시리스트에서 날짜를 골라 주세요." />
@@ -190,6 +234,8 @@ function DayView({ day }: { day: ItineraryDay }) {
         <ol className="space-y-0 pt-1">
           {day.entries.map((e, i) => (
             <Entry key={e.item_id} e={e} prev={i ? day.entries[i - 1] : null} idx={i} count={day.entries.length}
+              place={e.kind === "PLACE" ? places.find((p) => p.id === e.place_id) : undefined} spent={spentAt(e.place_id)}
+              onNote={() => { const p = places.find((x) => x.id === e.place_id); if (p) setNoteFor(p); }}
               onMove={(d) => move(i, d)} onRemove={() => write.mutate(ids.filter((x) => x.item_id !== e.item_id))} onTransit={openTransit} />
           ))}
         </ol>
@@ -237,13 +283,68 @@ function DayView({ day }: { day: ItineraryDay }) {
       </Sheet>
 
       <Sheet open={!!transitFor} onClose={() => { setTransitFor(null); setTRes(null); }} title={`→ ${transitFor?.to.name ?? ""} 이동`}>
-        {transit.isPending && <ListSkeleton rows={2} />}
+        {(transit.isPending || locate.isPending) && <ListSkeleton rows={2} />}
+        {locate.isPending && <p className="text-[13px] text-muted">위치 미정인 장소를 OSM에서 찾고 있어요…</p>}
         {transit.error && <ErrorState error={transit.error} />}
-        {!transit.isPending && !tRes && <Notice>출발지나 도착지 위치가 확정되지 않았거나 열차 구간이라 경로를 조회할 수 없어요.</Notice>}
+        {!transit.isPending && !locate.isPending && !tRes && !transit.error && <Notice>출발지나 도착지 위치가 확정되지 않았거나 열차 구간이라 경로를 조회할 수 없어요.</Notice>}
         {tRes && <TransitResults result={tRes} onPick={(o) => saveLeg.mutate(o)} pickLabel="이 경로로 일정에 반영" />}
         <InlineError error={saveLeg.error} />
       </Sheet>
+      <PlaceNoteSheet place={noteFor} dayNumber={day.day_number} expenses={expenses} onClose={() => setNoteFor(null)} />
     </div>
+  );
+}
+
+interface LocateRes { located: { id: string; name: string; lat: number; lon: number; matched: string }[]; missing: { id: string; name: string }[] }
+
+/** Memo + money spent at one itinerary place. Expenses go into the shared trip ledger (여행 가계부). */
+function PlaceNoteSheet({ place, dayNumber, expenses, onClose }: { place: Place | null; dayNumber: number; expenses: Expense[]; onClose: () => void }) {
+  const [memo, setMemo] = useState("");
+  const [exp, setExp] = useState<SheetState>(null);
+  useEffect(() => { if (place) setMemo(place.memo ?? ""); }, [place?.id]); // eslint-disable-line
+  const save = useTripMutation(() => api.patch(`/api/places/${place!.id}`, { version: place!.version, memo: memo.trim() || "" }), () => toast("메모를 저장했어요"));
+  const mine = place ? expenses.filter((x) => x.place_id === place.id).sort((a, b) => a.created_at.localeCompare(b.created_at)) : [];
+  const total = mine.reduce((s, x) => s + x.amount, 0);
+  return (
+    <>
+      <Sheet open={!!place && !exp} onClose={onClose} title={place?.name ?? ""} tall>
+        {place && (
+          <div className="space-y-5">
+            <a href={naverMapUrl(place)} target="_blank" rel="noreferrer" className="btn btn-outline w-full">
+              <span className="rounded-[5px] bg-[#03C75A] text-white text-[11px] font-extrabold px-1.5">N</span>네이버 지도에서 보기 ↗</a>
+            <section>
+              <p className="label">메모</p>
+              <textarea className="field !h-28 py-3 resize-none" maxLength={2000} placeholder="예: 2층 창가 자리, 웨이팅 30분, 주차 불가"
+                value={memo} onChange={(e) => setMemo(e.target.value)} aria-label="메모" />
+              <button className="btn btn-primary w-full mt-2" disabled={save.isPending || memo === (place.memo ?? "")} onClick={() => save.mutate(undefined)}>
+                {save.isPending ? "저장 중…" : "메모 저장"}</button>
+              <InlineError error={save.error} />
+            </section>
+            <section>
+              <div className="flex items-baseline justify-between">
+                <p className="label !mb-0">여기서 쓴 돈</p>
+                <p className="text-[20px] font-bold num">{won(total)}</p>
+              </div>
+              <p className="text-[12px] text-muted mt-0.5">여행 가계부(같이 쓴 돈)에 함께 기록되고 정산에 반영돼요.</p>
+              {mine.length > 0 && (
+                <ul className="card divide-y divide-line mt-2 overflow-hidden ring-1 ring-line">
+                  {mine.map((x) => (
+                    <li key={x.id}><button className="w-full flex items-center gap-2 px-3 py-2.5 text-left active:bg-[#F9FAFB]" onClick={() => setExp({ mode: "edit", expense: x })}>
+                      <span className="flex-1 min-w-0"><b className="block truncate text-[14px]">{x.title}</b>
+                        <span className="text-[12px] text-muted">{x.paid_by_name} 결제{x.split_names.length > 1 ? ` · ${x.split_names.length}명 나눔 (1인 ${won(x.amount / x.split_names.length)})` : " · 혼자"}</span></span>
+                      <span className="font-bold num">{won(x.amount)}</span>
+                    </button></li>
+                  ))}
+                </ul>
+              )}
+              <button className="btn btn-ghost w-full mt-2" onClick={() => setExp({ mode: "add", day: dayNumber, place: { id: place.id, name: place.name, category: place.category } })}>
+                <Icon name="plus" size={16} stroke={2.4} />쓴 돈 추가</button>
+            </section>
+          </div>
+        )}
+      </Sheet>
+      <ExpenseSheet state={exp} onClose={() => setExp(null)} />
+    </>
   );
 }
 
@@ -253,6 +354,8 @@ export default function ItineraryPage() {
   const tripId = useTripId();
   const q = useItinerary(tripId);
   const [dayNo, setDayNo] = useState(1);
+  const [slide, setSlide] = useState<"l" | "r" | null>(null);
+  const touch = useRef<{ x: number; y: number; t: number } | null>(null);
   const [sugg, setSugg] = useState<Suggestion[] | null>(null);
   const suggest = useMutation({ mutationFn: () => api.post<{ suggestions: Suggestion[] }>(`/api/trips/${tripId}/optimize`, {}), onSuccess: (r) => setSugg(r.suggestions) });
   const addTo = useTripMutation((x: { dayId: string; placeId: string }) => {
@@ -265,6 +368,24 @@ export default function ItineraryPage() {
   if (q.error) return <div className="page"><ErrorState error={q.error} retry={() => q.refetch()} /></div>;
   const data = q.data!;
   const day = data.days.find((d) => d.day_number === dayNo) ?? data.days[0];
+  const nums = data.days.map((d) => d.day_number);
+  const go = (dir: 1 | -1) => {
+    const n = nums[nums.indexOf(day?.day_number ?? 1) + dir];
+    if (n == null) return;
+    setSlide(dir > 0 ? "l" : "r"); setDayNo(n);
+  };
+  // swipe left/right on the day's timeline to move between days (like flicking through map cards)
+  const onTouchStart = (ev: React.TouchEvent) => {
+    const el = ev.target as HTMLElement;
+    if (el.closest("input, textarea, select, .no-swipe")) { touch.current = null; return; }
+    touch.current = { x: ev.touches[0].clientX, y: ev.touches[0].clientY, t: Date.now() };
+  };
+  const onTouchEnd = (ev: React.TouchEvent) => {
+    const s = touch.current; touch.current = null;
+    if (!s) return;
+    const dx = ev.changedTouches[0].clientX - s.x, dy = ev.changedTouches[0].clientY - s.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - s.t < 800) go(dx < 0 ? 1 : -1);
+  };
 
   return (
     <div className="page">
@@ -274,7 +395,7 @@ export default function ItineraryPage() {
           const on = d.day_number === dayNo;
           const n = d.entries.filter((e) => e.kind === "PLACE").length;
           return (
-            <button key={d.id} role="tab" aria-selected={on} onClick={() => setDayNo(d.day_number)}
+            <button key={d.id} role="tab" aria-selected={on} onClick={() => { setSlide(d.day_number > (day?.day_number ?? 1) ? "l" : "r"); setDayNo(d.day_number); }}
               className={`relative rounded-[18px] px-2 pt-2.5 pb-2.5 text-center transition-all active:scale-95 ${on ? "bg-coral text-white" : "bg-paper text-navy"}`}>
               <span className={`block text-[12px] font-semibold ${on ? "text-white/75" : "text-muted"}`}>DAY {d.day_number}</span>
               <span className="flex items-center justify-center gap-1.5 mt-0.5">
@@ -285,7 +406,10 @@ export default function ItineraryPage() {
           );
         })}
       </div>
-      <div className="mt-4">{day && <DayView key={day.id} day={day} />}</div>
+      <p className="text-center text-[12px] text-muted mt-2">← 옆으로 밀어서 다른 날 보기 →</p>
+      <div className="mt-2 overflow-x-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+        {day && <div key={day.id} className={slide === "l" ? "slide-l" : slide === "r" ? "slide-r" : ""}><DayView day={day} /></div>}
+      </div>
 
       <section className="mt-8">
         <div className="flex items-center justify-between mb-2">

@@ -14,9 +14,10 @@ export const EXPENSE_CATS: Record<string, { label: string; icon: string; color: 
   ETC: { label: "기타", icon: "•", color: "#8B95A1" },
 };
 
-type Expense = {
+export type Expense = {
   id: string; title: string; amount: number; category: string; paid_by: string | null; paid_by_name: string | null;
   split_member_ids: string[]; split_names: string[]; day_number: number | null; created_at: string;
+  place_id: string | null; place_name: string | null;
 };
 interface ExpensesRes {
   expenses: Expense[];
@@ -25,7 +26,7 @@ interface ExpensesRes {
   transfers: { from: string; to: string; amount: number; from_name: string; to_name: string }[];
 }
 
-const won = (n: number) => `${Math.round(n).toLocaleString("ko-KR")}원`;
+export const won = (n: number) => `${Math.round(n).toLocaleString("ko-KR")}원`;
 
 export function useExpenses(tripId?: string) {
   return useQuery({ queryKey: ["expenses", tripId], queryFn: () => api.get<ExpensesRes>(`/api/trips/${tripId}/expenses`),
@@ -39,28 +40,34 @@ function useTodayDay() {
   return trip?.days.find((d) => d.travel_date === today)?.day_number ?? null;
 }
 
-type SheetState = { mode: "add"; day: number | null } | { mode: "edit"; expense: Expense } | null;
+export type SheetState = { mode: "add"; day: number | null; place?: { id: string; name: string; category?: string } } | { mode: "edit"; expense: Expense } | null;
 
-function ExpenseSheet({ state, onClose }: { state: SheetState; onClose: () => void }) {
+const PLACE_TO_EXPENSE: Record<string, string> = { FOOD: "FOOD", CAFE: "CAFE", LODGING: "LODGING", SHOPPING: "SHOPPING", ATTRACTION: "TICKET" };
+
+export function ExpenseSheet({ state, onClose }: { state: SheetState; onClose: () => void }) {
   const tripId = useTripId()!;
   const trip = useTrip(tripId).data;
   const me = trip?.members.find((m) => m.is_me);
   const editing = state?.mode === "edit" ? state.expense : null;
-  const [f, setF] = useState({ title: "", amount: "", category: "FOOD", paid_by: "", split: [] as string[], day: "" });
+  const [f, setF] = useState({ title: "", amount: "", category: "FOOD", paid_by: "", split: [] as string[], day: "", place: null as null | { id: string; name: string } });
   useEffect(() => {
     if (!state || !trip || !me) return;
     if (editing) {
       setF({ title: editing.title, amount: String(editing.amount), category: editing.category, paid_by: editing.paid_by ?? me.id,
-        split: editing.split_member_ids, day: editing.day_number ? String(editing.day_number) : "" });
+        split: editing.split_member_ids, day: editing.day_number ? String(editing.day_number) : "",
+        place: editing.place_id ? { id: editing.place_id, name: editing.place_name ?? "장소" } : null });
     } else {
-      const firstTwo = trip.members.slice(0, 2).map((m) => m.id);
-      setF({ title: "", amount: "", category: "FOOD", paid_by: me.id, split: firstTwo.includes(me.id) ? firstTwo : [me.id],
-        day: state.mode === "add" && state.day ? String(state.day) : "" });
+      // default: shared by everyone on the trip ("같이 쓴 돈")
+      const everyone = trip.members.map((m) => m.id);
+      const place = state.mode === "add" ? state.place ?? null : null;
+      setF({ title: place ? place.name : "", amount: "", category: (place?.category && PLACE_TO_EXPENSE[place.category]) || "FOOD",
+        paid_by: me.id, split: everyone.includes(me.id) ? everyone : [me.id],
+        day: state.mode === "add" && state.day ? String(state.day) : "", place: place ? { id: place.id, name: place.name } : null });
     }
   }, [state]); // eslint-disable-line
   const body = () => ({
     title: f.title.trim() || EXPENSE_CATS[f.category].label, amount: Number(f.amount), category: f.category,
-    paid_by: f.paid_by, split_member_ids: f.split, day_number: f.day ? Number(f.day) : null,
+    paid_by: f.paid_by, split_member_ids: f.split, day_number: f.day ? Number(f.day) : null, place_id: f.place?.id ?? null,
   });
   const save = useTripMutation(() => editing ? api.put(`/api/expenses/${editing.id}`, body()) : api.post(`/api/trips/${tripId}/expenses`, body()),
     () => { toast(editing ? "수정했어요" : `${won(Number(f.amount))} 기록했어요`); onClose(); });
@@ -76,6 +83,7 @@ function ExpenseSheet({ state, onClose }: { state: SheetState; onClose: () => vo
               className="text-[40px] font-bold tracking-tight text-center bg-transparent outline-none w-[240px]" />
             <span className="text-2xl font-bold text-muted">원</span>
           </div>
+          {f.place && <p className="text-[13px] text-coral font-semibold mt-1">📍 {f.place.name}</p>}
           {f.split.length > 1 && amt > 0 && <p className="text-sm text-muted">1인당 {won(amt / f.split.length)}</p>}
           <div className="flex justify-center gap-1.5 mt-2">
             {[5000, 10000, 50000].map((v) => (
@@ -166,7 +174,7 @@ function Row({ e, onClick }: { e: Expense; onClick: () => void }) {
         <span className="w-10 h-10 rounded-full flex items-center justify-center text-lg shrink-0" style={{ background: (EXPENSE_CATS[e.category]?.color ?? "#999") + "1f" }}>{EXPENSE_CATS[e.category]?.icon}</span>
         <span className="flex-1 min-w-0">
           <b className="block truncate font-semibold">{e.title}</b>
-          <span className="text-[13px] text-muted">{hm(e.created_at)} · {e.paid_by_name} 결제{e.split_names.length > 1 ? ` · ${e.split_names.length}명 나눔` : ""}</span>
+          <span className="text-[13px] text-muted">{e.place_name ? `📍 ${e.place_name} · ` : ""}{hm(e.created_at)} · {e.paid_by_name} 결제{e.split_names.length > 1 ? ` · ${e.split_names.length}명 나눔` : ""}</span>
         </span>
         <span className="font-bold num">{won(e.amount)}</span>
       </button>

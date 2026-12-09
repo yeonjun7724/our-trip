@@ -8,6 +8,7 @@ import type { City, Place } from "@/services/types";
 import Icon from "@/components/Icon";
 import { Avatar, EmptyState, ErrorState, Header, ListSkeleton, Segmented, Sheet } from "@/components/ui";
 import PlaceDetail, { PlaceTitle } from "@/features/places/PlaceDetail";
+import Recommendations from "@/features/places/Recommendations";
 
 type Tab = "all" | "mine" | "partner" | "both" | "unassigned" | "assigned";
 
@@ -47,6 +48,7 @@ export default function WishlistPage() {
         </select>
       </div>
       <div className="mt-5">
+        {(city === "all" || city === "busan") && <Recommendations onOpen={setSel} />}
         {q.isLoading && <ListSkeleton rows={4} />}
         {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
         {q.data && list.length === 0 && (

@@ -12,7 +12,8 @@ from ..errors import AppError
 from ..models import ItineraryItem, Place, PlaceVote, Trip, TripMember
 from ..routing.osmnx_engine import haversine
 from ..security.auth import current_member
-from ..services import link_parser
+from ..services import geocode, link_parser
+from ..services.recommendations import RECS
 from ..services.external_links import place_links
 from ..services.itinerary_service import priority
 from .common import CATEGORIES, CITIES, CITY_LABELS, conflict, get_trip, log_activity
@@ -226,3 +227,85 @@ class LinkIn(BaseModel):
 @router.post("/links/validate")
 async def validate_link(body: LinkIn, member: TripMember = Depends(current_member)):
     return await link_parser.analyze(body.text)
+
+
+# ---------------- automatic position lookup + recommended sights ----------------
+
+class AutoLocateIn(BaseModel):
+    place_ids: list[str] | None = None
+
+
+def _apply_hit(p: Place, hit: dict, member: TripMember) -> None:
+    p.latitude, p.longitude = hit["lat"], hit["lon"]
+    p.coordinate_source, p.osm_ref = "OSM_NOMINATIM", hit["osm_ref"]
+    p.version += 1
+    p.updated_by = member.id
+
+
+@router.post("/trips/{trip_id}/places/auto-locate")
+async def auto_locate(trip_id: str, body: AutoLocateIn | None = None, member: TripMember = Depends(current_member),
+                      db: Session = Depends(get_db)):
+    """Look up OSM positions for places saved without one (button press only; ≤1 req/s to Nominatim).
+    A place is set only when the OSM name matches; the rest stay 위치 미정 for the user to pick on the map."""
+    trip = get_trip(db, member, trip_id)
+    stmt = select(Place).where(Place.trip_id == trip.id, Place.latitude.is_(None))
+    if body and body.place_ids:
+        stmt = stmt.where(Place.id.in_(body.place_ids))
+    rows = db.scalars(stmt.order_by(Place.created_at).limit(15)).all()
+    located, missing = [], []
+    for p in rows:
+        try:
+            hit = await geocode.locate(p.name, p.city if p.city in geocode.CITY_VIEWBOX else None)
+        except AppError:
+            if not located:
+                raise
+            missing.append({"id": p.id, "name": p.name})
+            continue
+        if hit:
+            _apply_hit(p, hit, member)
+            located.append({"id": p.id, "name": p.name, "matched": hit["display_name"], "lat": hit["lat"], "lon": hit["lon"]})
+        else:
+            missing.append({"id": p.id, "name": p.name})
+    if located:
+        log_activity(db, member, "PLACE_UPDATED", f"{member.nickname}님이 {len(located)}곳의 위치를 찾았어요")
+    db.commit()
+    return {"located": located, "missing": missing, "source": "OSM Nominatim",
+            "note": "OSM 이름이 일치한 곳만 위치를 넣었어요. 못 찾은 곳은 지도에서 직접 찍어 주세요."}
+
+
+@router.get("/trips/{trip_id}/recommendations")
+def recommendations(trip_id: str, city: str = "busan", member: TripMember = Depends(current_member),
+                    db: Session = Depends(get_db)):
+    trip = get_trip(db, member, trip_id)
+    have = {_norm(n): pid for pid, n in db.execute(select(Place.id, Place.name).where(Place.trip_id == trip.id)).all()}
+
+    def in_trip(name: str) -> str | None:
+        k = _norm(name)
+        return next((pid for n, pid in have.items() if n and (n == k or (len(n) >= 3 and (n in k or k in n)))), None)
+    items = [{**r, "city": city, "city_label": CITY_LABELS.get(city), "place_id": in_trip(r["name"])}
+             for r in RECS.get(city, [])]
+    return {"city": city, "items": items, "note": "우리가 고른 추천이에요. 담으면 OSM에서 위치를 찾아 함께 저장해요."}
+
+
+@router.post("/trips/{trip_id}/recommendations/{key}", status_code=201)
+async def add_recommendation(trip_id: str, key: str, city: str = "busan", member: TripMember = Depends(current_member),
+                             db: Session = Depends(get_db)):
+    trip = get_trip(db, member, trip_id)
+    rec = next((r for r in RECS.get(city, []) if r["key"] == key), None)
+    if rec is None:
+        raise AppError(404, "RECOMMENDATION_NOT_FOUND", "추천 장소를 찾을 수 없어요.")
+    if _duplicates(db, trip.id, rec["name"], None, None):
+        raise AppError(409, "ALREADY_ADDED", f"'{rec['name']}'은(는) 이미 담겨 있어요.")
+    p = Place(trip_id=trip.id, name=rec["name"], city=city, category=rec["category"], memo=f"{rec['why']} {rec['tip']}",
+              provider="MANUAL", created_by=member.id, updated_by=member.id, coordinate_source="NONE")
+    try:
+        hit = await geocode.locate(rec["name"], city)
+    except AppError:
+        hit = None  # still add it; the user can pick the spot later
+    if hit:
+        p.latitude, p.longitude, p.coordinate_source, p.osm_ref = hit["lat"], hit["lon"], "OSM_NOMINATIM", hit["osm_ref"]
+    db.add(p)
+    log_activity(db, member, "PLACE_ADDED", f"{member.nickname}님이 추천 명소 '{p.name}'을(를) 담았어요")
+    db.commit()
+    db.refresh(p)
+    return {"place": place_out(p, trip, member), "located": hit is not None}

@@ -42,6 +42,8 @@ export default function PlaceDetail({ place, onRoute, onStops, onDeleted, autoWa
   const midx = Object.fromEntries((trip?.members ?? []).map((m, i) => [m.id, i]));
   const patch = useTripMutation((body: Record<string, unknown>) => api.patch(`/api/places/${place.id}`, { version: place.version, ...body }), () => toast("저장했어요"));
   const del = useTripMutation(() => api.del(`/api/places/${place.id}`), () => { toast("삭제했어요"); onDeleted?.(); });
+  const autoLocate = useTripMutation(() => api.post<{ located: unknown[] }>(`/api/trips/${tripId}/places/auto-locate`, { place_ids: [place.id] }),
+    (r) => toast(r.located.length ? "OSM에서 위치를 찾았어요" : "이름이 같은 곳을 못 찾았어요. 지도에서 직접 찍어 주세요"));
   const assign = useTripMutation((dayId: string) => {
     const d = it!.days.find((x) => x.id === dayId)!;
     return api.post(`/api/trips/${tripId}/itinerary`, { day_id: d.id, base_version: d.version,
@@ -148,8 +150,13 @@ export default function PlaceDetail({ place, onRoute, onStops, onDeleted, autoWa
           </div>
         ) : (
           <>
-            <Notice tone="warn">위치가 확정되지 않았어요. 경로를 계산하려면 지도에서 위치를 지정해 주세요.</Notice>
-            <button className="btn btn-primary w-full mt-2" onClick={() => setPicker(true)}>지도에서 위치 지정</button>
+            <Notice tone="warn">위치가 확정되지 않았어요. 경로를 계산하려면 위치를 찾아 주세요.</Notice>
+            <div className="flex gap-2 mt-2">
+              <button className="btn btn-primary flex-1" disabled={autoLocate.isPending} onClick={() => autoLocate.mutate(undefined)}>
+                {autoLocate.isPending ? "찾는 중…" : "자동으로 위치 찾기"}</button>
+              <button className="btn btn-ghost flex-1" onClick={() => setPicker(true)}>지도에서 직접 지정</button>
+            </div>
+            <InlineError error={autoLocate.error} />
           </>
         )}
       </section>

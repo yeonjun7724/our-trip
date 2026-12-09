@@ -258,8 +258,10 @@ class Expense(Base):
     paid_by: Mapped[str | None] = mapped_column(ForeignKey("trip_members.id", ondelete="SET NULL"))
     split_member_ids: Mapped[list] = mapped_column(JSON, default=list)
     day_number: Mapped[int | None] = mapped_column(Integer)
+    place_id: Mapped[str | None] = mapped_column(ForeignKey("places.id", ondelete="SET NULL"), index=True)
     created_by: Mapped[str | None] = mapped_column(ForeignKey("trip_members.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    place: Mapped[Place | None] = relationship()
 
 
 class ChecklistItem(Base):
