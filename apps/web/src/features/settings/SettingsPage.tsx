@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { api, ApiError } from "@/services/api";
 import { useTrip, useTripId, useTripMutation } from "@/services/queries";
 import type { Trip } from "@/services/types";
@@ -60,9 +60,8 @@ function ShareApp({ trip }: { trip: Trip }) {
   };
   return (
     <div className="card p-5 space-y-2" id="invite">
-      <h2 className="text-[18px] font-bold tracking-[-0.02em]">같이 쓰기</h2>
-      <p className="text-sm text-navy-soft">참여자: {trip.members.map((m) => `${m.nickname}${m.is_me ? "(나)" : ""}`).join(", ")}</p>
-      <p className="text-sm">이 주소를 보내면 열자마자 지도가 뜨고, 이름만 고르면 함께 편집할 수 있어요.</p>
+      <h2 className="text-[18px] font-bold tracking-[-0.02em]">앱 주소 공유</h2>
+      <p className="text-sm text-navy-soft">로그인 없이 이 주소만 열면 바로 같은 지도와 일정이 보여요. 홈 화면에 추가하면 앱처럼 쓸 수 있어요.</p>
       <p className="text-xs num font-semibold bg-sand rounded-lg p-2 break-all select-all" data-testid="app-url">{url}</p>
       <button className="btn btn-outline w-full" onClick={share}>{done ? "복사했어요" : "주소 공유 / 복사"}</button>
     </div>
@@ -92,21 +91,17 @@ function Providers() {
 export default function SettingsPage() {
   const tripId = useTripId();
   const trip = useTrip(tripId);
-  const nav = useNavigate();
-  const qc = useQueryClient();
   const [params] = useSearchParams();
   useEffect(() => { if (params.get("invite")) setTimeout(() => document.getElementById("invite")?.scrollIntoView({ behavior: "smooth" }), 300); }, [params, trip.data]);
-  const logout = useMutation({ mutationFn: () => api.post("/api/logout"), onSuccess: async () => { qc.clear(); nav("/welcome", { replace: true }); } });
   if (trip.isLoading) return <div className="page"><ListSkeleton rows={3} /></div>;
   if (trip.error) return <div className="page"><ErrorState error={trip.error} /></div>;
   return (
     <div className="page space-y-4">
-      <Header eyebrow="Our Trip" title="여행 설정" help="settings" right={<button className="btn btn-ghost" onClick={() => nav(-1)}>닫기</button>} />
+      <Header back="/home" eyebrow="Our Trip" title="여행 설정" help="settings" />
       <ShareApp trip={trip.data!} />
       <TripForm key={trip.data!.version} trip={trip.data!} />
       <Providers />
       <p className="text-xs text-muted">여행방 ID: <span className="num font-semibold select-all">{trip.data!.id}</span></p>
-      <button className="btn btn-outline w-full" onClick={() => logout.mutate()}>이 기기에서 나가기</button>
       <p className="text-[11px] text-muted">지도 © OpenStreetMap contributors · 관광정보 © 한국관광공사 TourAPI</p>
     </div>
   );

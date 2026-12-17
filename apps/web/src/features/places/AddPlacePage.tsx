@@ -98,7 +98,7 @@ export default function AddPlacePage() {
           )}
         </div>
         <div>
-          <span className="label">내 선호도</span>
+          <span className="label">얼마나 가고 싶어요?</span>
           <div className="grid grid-cols-4 gap-1.5">
             {(["MUST", "GOOD", "MAYBE", "SKIP"] as Pref[]).map((p) => (
               <button type="button" key={p} onClick={() => setF({ ...f, preference: f.preference === p ? "" : p })}

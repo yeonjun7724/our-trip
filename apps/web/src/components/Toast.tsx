@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { create } from "zustand";
+import { haptic } from "@/services/haptics";
 
 interface ToastItem { id: number; text: string; tone: "ok" | "warn" | "bad" }
 interface ToastState { items: ToastItem[]; push: (text: string, tone?: ToastItem["tone"]) => void }
@@ -17,7 +18,7 @@ export const useToasts = create<ToastState>((set) => ({
 /** Short confirmation + light haptic tick where supported (Android). */
 export function toast(text: string, tone: ToastItem["tone"] = "ok") {
   useToasts.getState().push(text, tone);
-  try { navigator.vibrate?.(tone === "ok" ? 12 : [20, 40, 20]); } catch { /* not supported */ }
+  haptic(tone === "ok" ? "select" : "error");
 }
 
 export function Toaster() {

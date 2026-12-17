@@ -6,7 +6,6 @@ interface MapUi {
   city: City | "all";
   day: number | "all";
   category: string | "all";
-  creator: "all" | "me" | "partner";
   scheduled: "all" | "yes" | "no";
   hideVisited: boolean;
   showStops: boolean;
@@ -15,7 +14,7 @@ interface MapUi {
 }
 
 export const useMapUi = create<MapUi>((set) => ({
-  city: "all", day: "all", category: "all", creator: "all", scheduled: "all", hideVisited: false, showStops: false,
+  city: "all", day: "all", category: "all", scheduled: "all", hideVisited: false, showStops: false,
   selectedPlaceId: null,
   set: (p) => set(p),
 }));

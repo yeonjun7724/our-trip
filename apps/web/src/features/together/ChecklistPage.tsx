@@ -32,7 +32,7 @@ export default function ChecklistPage() {
   const pct = items.length ? Math.round((done / items.length) * 100) : 0;
   return (
     <div className="page space-y-4">
-      <Header eyebrow="여행 준비" title="체크리스트" help="checklist" sub="둘이 같이 보는 준비물 · 할 일" />
+      <Header back="/home" eyebrow="여행 준비" title="체크리스트" help="checklist" sub="준비물과 할 일을 한곳에" />
       <Segmented value={group} onChange={setGroup} options={[{ value: "PACK", label: "🎒 준비물" }, { value: "TODO", label: "✅ 할 일" }]} />
       <section className="card p-5 flex items-center gap-4">
         <div className="relative w-16 h-16 shrink-0">
@@ -42,7 +42,7 @@ export default function ChecklistPage() {
           <span className="absolute inset-0 flex items-center justify-center font-bold text-sm">{pct}%</span>
         </div>
         <div className="flex-1"><p className="font-bold">{items.length ? `${items.length}개 중 ${done}개 완료` : "아직 항목이 없어요"}</p>
-          <p className="text-sm text-muted">{pct === 100 && items.length ? "준비 끝! 떠나기만 하면 돼요 🎉" : "체크하면 상대 화면에도 바로 보여요"}</p></div>
+          <p className="text-sm text-muted">{pct === 100 && items.length ? "준비 끝! 떠나기만 하면 돼요 🎉" : "체크하면 다른 기기에도 바로 보여요"}</p></div>
       </section>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) add.mutate([{ text: text.trim(), group }]); }}>
         <input className="field flex-1 !rounded-[14px]" maxLength={120} placeholder={group === "PACK" ? "챙길 것 추가" : "할 일 추가"} value={text} onChange={(e) => setText(e.target.value)} aria-label="항목 추가" />
@@ -63,7 +63,7 @@ export default function ChecklistPage() {
                 {i.done && <Icon name="check" size={16} stroke={3} />}
               </button>
               <span className={`flex-1 py-3 ${i.done ? "line-through text-muted" : ""}`}>{i.text}
-                {i.done && i.done_by && <span className="block text-[11px] text-muted no-underline">{i.done_by} 완료</span>}</span>
+</span>
               <button className="tap -mr-2 flex items-center justify-center text-muted" aria-label="삭제" onClick={() => del.mutate(i.id)}><Icon name="x" size={18} /></button>
             </li>
           ))}

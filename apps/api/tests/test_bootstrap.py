@@ -20,7 +20,36 @@ def test_open_map_pick_name_and_shared_trip(app, client, client2, monkeypatch):
         mid = r2.json()["member"]["id"]
         assert c3.post("/api/bootstrap", json={"member_id": mid}).json()["member"]["nickname"] == "민수"
     assert client.get("/api/bootstrap").json()["members"][-1]["nickname"] == "민수"
-    assert client.post("/api/bootstrap", json={}).status_code == 422
+    # no name at all → the shared traveller (oldest member), not a new one
+    shared = client.post("/api/bootstrap", json={}).json()["member"]
+    assert shared["id"] == client.get("/api/bootstrap").json()["members"][0]["id"]
+
+
+def test_no_login_uses_shared_traveller(app):
+    from fastapi.testclient import TestClient
+    with TestClient(app) as a, TestClient(app) as b:
+        ma, mb = a.get("/api/me").json(), b.get("/api/me").json()
+        assert ma["authenticated"] and ma["member"]["id"] == mb["member"]["id"]
+        tid = ma["trip_id"]
+        assert len(a.get(f"/api/trips/{tid}/places").json()) >= 42
+        r = a.post(f"/api/trips/{tid}/expenses", json={"title": "밀면", "amount": 9000, "category": "FOOD"})
+        assert r.status_code == 201
+        assert b.get(f"/api/trips/{tid}/expenses").json()["total"] == 9000
+
+
+def test_access_code_still_gates_anonymous(app, monkeypatch):
+    from fastapi.testclient import TestClient
+    monkeypatch.setenv("ACCESS_CODE", "busan2026")
+    get_settings.cache_clear()
+    try:
+        with TestClient(app) as c:
+            assert c.get("/api/me").json()["authenticated"] is False
+            assert c.post("/api/bootstrap", json={}).status_code == 403
+            assert c.post("/api/bootstrap", json={"access_code": "busan2026"}).status_code == 200
+            assert c.get("/api/me").json()["authenticated"] is True
+    finally:
+        monkeypatch.delenv("ACCESS_CODE")
+        get_settings.cache_clear()
 
 
 def test_access_code(client, monkeypatch):

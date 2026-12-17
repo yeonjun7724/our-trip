@@ -433,7 +433,7 @@ export default function ItineraryPage() {
           {[...data.unassigned].sort((a, b) => Number(b.city === day?.primary_city) - Number(a.city === day?.primary_city)).map((p) => (
             <li key={p.id} className="pl-4 pr-3 py-3 flex items-center gap-3">
               <span className="w-10 h-10 rounded-[13px] flex items-center justify-center text-lg shrink-0" style={{ background: `${CITY_COLOR[p.city]}1f` }}>{CATEGORY_ICON[p.category]}</span>
-              <span className="flex-1 min-w-0"><b className="truncate block text-[15px] font-semibold">{p.name}</b><span className="text-xs text-muted">{p.city_label} · {p.priority_score}점{p.both_want ? " · 💕 둘 다" : ""}</span></span>
+              <span className="flex-1 min-w-0"><b className="truncate block text-[15px] font-semibold">{p.name}</b><span className="text-xs text-muted">{p.city_label} · {p.priority_score}점{p.my_vote === "MUST" ? " · 😍 꼭 갈 곳" : ""}</span></span>
               {day && <button className="btn btn-ghost !min-h-10 !px-3 text-[13px] shrink-0" onClick={() => addTo.mutate({ dayId: day.id, placeId: p.id })}><Icon name="plus" size={15} stroke={2.6} />DAY {day.day_number}</button>}
             </li>
           ))}

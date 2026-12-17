@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/services/api";
 import { useTrip, useTripId, useTripMutation } from "@/services/queries";
 import { hm, md, todayKST } from "@/services/format";
-import { Avatar, EmptyState, ErrorState, Header, InlineError, ListSkeleton, Segmented, Sheet } from "@/components/ui";
+import { EmptyState, ErrorState, Header, InlineError, ListSkeleton, Sheet } from "@/components/ui";
 import Icon from "@/components/Icon";
 import { toast } from "@/components/Toast";
 
@@ -22,8 +22,8 @@ export type Expense = {
 interface ExpensesRes {
   expenses: Expense[];
   total: number; by_category: Record<string, number>;
-  members: { id: string; nickname: string; paid: number; owed: number; balance: number }[];
-  transfers: { from: string; to: string; amount: number; from_name: string; to_name: string }[];
+
+
 }
 
 export const won = (n: number) => `${Math.round(n).toLocaleString("ko-KR")}원`;
@@ -47,27 +47,22 @@ const PLACE_TO_EXPENSE: Record<string, string> = { FOOD: "FOOD", CAFE: "CAFE", L
 export function ExpenseSheet({ state, onClose }: { state: SheetState; onClose: () => void }) {
   const tripId = useTripId()!;
   const trip = useTrip(tripId).data;
-  const me = trip?.members.find((m) => m.is_me);
   const editing = state?.mode === "edit" ? state.expense : null;
-  const [f, setF] = useState({ title: "", amount: "", category: "FOOD", paid_by: "", split: [] as string[], day: "", place: null as null | { id: string; name: string } });
+  const [f, setF] = useState({ title: "", amount: "", category: "FOOD", day: "", place: null as null | { id: string; name: string } });
   useEffect(() => {
-    if (!state || !trip || !me) return;
+    if (!state) return;
     if (editing) {
-      setF({ title: editing.title, amount: String(editing.amount), category: editing.category, paid_by: editing.paid_by ?? me.id,
-        split: editing.split_member_ids, day: editing.day_number ? String(editing.day_number) : "",
+      setF({ title: editing.title, amount: String(editing.amount), category: editing.category, day: editing.day_number ? String(editing.day_number) : "",
         place: editing.place_id ? { id: editing.place_id, name: editing.place_name ?? "장소" } : null });
     } else {
-      // default: shared by everyone on the trip ("같이 쓴 돈")
-      const everyone = trip.members.map((m) => m.id);
       const place = state.mode === "add" ? state.place ?? null : null;
       setF({ title: place ? place.name : "", amount: "", category: (place?.category && PLACE_TO_EXPENSE[place.category]) || "FOOD",
-        paid_by: me.id, split: everyone.includes(me.id) ? everyone : [me.id],
         day: state.mode === "add" && state.day ? String(state.day) : "", place: place ? { id: place.id, name: place.name } : null });
     }
   }, [state]); // eslint-disable-line
   const body = () => ({
     title: f.title.trim() || EXPENSE_CATS[f.category].label, amount: Number(f.amount), category: f.category,
-    paid_by: f.paid_by, split_member_ids: f.split, day_number: f.day ? Number(f.day) : null, place_id: f.place?.id ?? null,
+    day_number: f.day ? Number(f.day) : null, place_id: f.place?.id ?? null,
   });
   const save = useTripMutation(() => editing ? api.put(`/api/expenses/${editing.id}`, body()) : api.post(`/api/trips/${tripId}/expenses`, body()),
     () => { toast(editing ? "수정했어요" : `${won(Number(f.amount))} 기록했어요`); onClose(); });
@@ -75,7 +70,7 @@ export function ExpenseSheet({ state, onClose }: { state: SheetState; onClose: (
   const amt = Number(f.amount || 0);
   return (
     <Sheet open={!!state} onClose={onClose} title={editing ? "지출 수정" : "지출 기록"} tall>
-      <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (amt > 0 && f.split.length) save.mutate(undefined); }}>
+      <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (amt > 0) save.mutate(undefined); }}>
         <div className="text-center pt-2">
           <div className="inline-flex items-baseline gap-1">
             <input inputMode="numeric" autoFocus={!editing} aria-label="금액" placeholder="0" value={f.amount ? Number(f.amount).toLocaleString("ko-KR") : ""}
@@ -84,7 +79,6 @@ export function ExpenseSheet({ state, onClose }: { state: SheetState; onClose: (
             <span className="text-2xl font-bold text-muted">원</span>
           </div>
           {f.place && <p className="text-[13px] text-coral font-semibold mt-1">📍 {f.place.name}</p>}
-          {f.split.length > 1 && amt > 0 && <p className="text-sm text-muted">1인당 {won(amt / f.split.length)}</p>}
           <div className="flex justify-center gap-1.5 mt-2">
             {[5000, 10000, 50000].map((v) => (
               <button type="button" key={v} className="chip bg-sand text-navy-soft !py-1.5 !px-3" onClick={() => setF({ ...f, amount: String(amt + v) })}>+{v / 10000 >= 1 ? `${v / 10000}만` : `${v / 1000}천`}</button>
@@ -114,33 +108,8 @@ export function ExpenseSheet({ state, onClose }: { state: SheetState; onClose: (
           ))}
         </div>
         <input className="field" maxLength={80} placeholder="내용 (예: 해운대 밀면)" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} aria-label="내용" />
-        <div>
-          <p className="label">누가 냈어요?</p>
-          <div className="flex flex-wrap gap-2">
-            {trip?.members.map((m, i) => (
-              <button type="button" key={m.id} onClick={() => setF({ ...f, paid_by: m.id })}
-                className={`flex items-center gap-2 rounded-full pl-1 pr-3 py-1 border-2 ${f.paid_by === m.id ? "border-coral bg-coral-soft/50" : "border-line bg-paper"}`}>
-                <Avatar name={m.nickname} index={i} size={28} /><span className="text-sm font-semibold">{m.nickname}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <p className="label">누구랑 나눠요?</p>
-          <div className="flex flex-wrap gap-2">
-            {trip?.members.map((m, i) => {
-              const on = f.split.includes(m.id);
-              return (
-                <button type="button" key={m.id} onClick={() => setF({ ...f, split: on ? f.split.filter((x) => x !== m.id) : [...f.split, m.id] })}
-                  className={`flex items-center gap-2 rounded-full pl-1 pr-3 py-1 border-2 ${on ? "border-navy bg-navy text-white" : "border-line bg-paper"}`}>
-                  <Avatar name={m.nickname} index={i} size={28} /><span className="text-sm font-semibold">{m.nickname}</span>{on && <Icon name="check" size={14} />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
         <InlineError error={save.error ?? del.error} />
-        <button className="btn btn-primary w-full !min-h-14 text-[17px]" disabled={amt <= 0 || !f.split.length || save.isPending}>
+        <button className="btn btn-primary w-full !min-h-14 text-[17px]" disabled={amt <= 0 || save.isPending}>
           {amt > 0 ? `${won(amt)} ${editing ? "수정" : "저장"}` : "금액을 입력하세요"}</button>
         {editing && (
           <button type="button" className="btn btn-outline w-full !text-bad" disabled={del.isPending}
@@ -174,7 +143,7 @@ function Row({ e, onClick }: { e: Expense; onClick: () => void }) {
         <span className="w-10 h-10 rounded-full flex items-center justify-center text-lg shrink-0" style={{ background: (EXPENSE_CATS[e.category]?.color ?? "#999") + "1f" }}>{EXPENSE_CATS[e.category]?.icon}</span>
         <span className="flex-1 min-w-0">
           <b className="block truncate font-semibold">{e.title}</b>
-          <span className="text-[13px] text-muted">{e.place_name ? `📍 ${e.place_name} · ` : ""}{hm(e.created_at)} · {e.paid_by_name} 결제{e.split_names.length > 1 ? ` · ${e.split_names.length}명 나눔` : ""}</span>
+          <span className="text-[13px] text-muted">{e.place_name ? `📍 ${e.place_name} · ` : ""}{hm(e.created_at)} · {EXPENSE_CATS[e.category]?.label ?? "기타"}</span>
         </span>
         <span className="font-bold num">{won(e.amount)}</span>
       </button>
@@ -185,7 +154,6 @@ function Row({ e, onClick }: { e: Expense; onClick: () => void }) {
 function DailyView({ d, onAdd, onEdit }: { d: ExpensesRes; onAdd: (day: number | null) => void; onEdit: (e: Expense) => void }) {
   const trip = useTrip(useTripId()).data;
   const todayDay = useTodayDay();
-  const myName = trip?.members.find((m) => m.is_me)?.nickname;
   const groups = useMemo(() => {
     const days = (trip?.days ?? []).map((day) => ({ key: String(day.day_number), day, items: d.expenses.filter((e) => e.day_number === day.day_number) }));
     const none = d.expenses.filter((e) => !e.day_number || !trip?.days.some((x) => x.day_number === e.day_number));
@@ -195,7 +163,6 @@ function DailyView({ d, onAdd, onEdit }: { d: ExpensesRes; onAdd: (day: number |
   const max = Math.max(1, ...groups.days.map((g) => g.items.reduce((s, e) => s + e.amount, 0)));
   const spentDays = groups.days.filter((g) => g.items.length).length;
   const dated = groups.days.reduce((s, g) => s + g.items.reduce((a, e) => a + e.amount, 0), 0);
-  const myShare = (items: Expense[]) => items.reduce((s, e) => s + (myName && e.split_names.includes(myName) ? e.amount / e.split_names.length : 0), 0);
 
   return (
     <div className="space-y-3">
@@ -226,7 +193,6 @@ function DailyView({ d, onAdd, onEdit }: { d: ExpensesRes; onAdd: (day: number |
 
       {groups.days.map(({ key, day, items }) => {
         const sum = items.reduce((s, e) => s + e.amount, 0);
-        const mine = myShare(items);
         return (
           <section key={key} id={`day-${key}`} className="card overflow-hidden scroll-mt-20">
             <div className="px-5 pt-4 pb-3">
@@ -236,7 +202,6 @@ function DailyView({ d, onAdd, onEdit }: { d: ExpensesRes; onAdd: (day: number |
               </div>
               <div className="flex items-end justify-between mt-2">
                 <p className="text-[24px] font-bold tracking-[-0.03em] num">{won(sum)}</p>
-                {sum > 0 && myName && <p className="text-[13px] text-muted mb-1">내 몫 <b className="text-navy num">{won(mine)}</b></p>}
               </div>
               {sum > 0 && <div className="mt-3"><CatBar items={items} total={sum} /></div>}
             </div>
@@ -261,47 +226,18 @@ function DailyView({ d, onAdd, onEdit }: { d: ExpensesRes; onAdd: (day: number |
   );
 }
 
-function SettleView({ d }: { d: ExpensesRes }) {
-  const trip = useTrip(useTripId()).data;
-  const idx = useMemo(() => Object.fromEntries((trip?.members ?? []).map((m, i) => [m.id, i])), [trip]);
-  return (
-    <section className="card p-5">
-      <h2 className="text-[17px] font-bold tracking-[-0.02em] mb-3">정산</h2>
-      <div className="space-y-2">
-        {d.members.map((m) => (
-          <div key={m.id} className="flex items-center gap-3">
-            <Avatar name={m.nickname} index={idx[m.id] ?? 0} size={32} />
-            <span className="flex-1 min-w-0"><b className="block truncate">{m.nickname}</b><span className="text-xs text-muted">낸 돈 {won(m.paid)} · 몫 {won(m.owed)}</span></span>
-            <span className={`font-bold num ${m.balance > 0 ? "text-ok" : m.balance < 0 ? "text-bad" : "text-muted"}`}>{m.balance > 0 ? "+" : ""}{won(m.balance)}</span>
-          </div>
-        ))}
-      </div>
-      <div className="mt-4 space-y-2">
-        {d.transfers.length === 0 ? <p className="text-sm text-muted">정산할 금액이 없어요 👍</p> : d.transfers.map((t, i) => (
-          <div key={i} className="rounded-2xl bg-coral-soft/60 px-4 py-3 flex items-center gap-2 font-semibold">
-            <span>{t.from_name}</span><Icon name="chevronR" size={16} className="text-coral" /><span>{t.to_name}</span>
-            <span className="ml-auto text-coral text-lg num">{won(t.amount)}</span>
-          </div>
-        ))}
-      </div>
-      <p className="text-[12px] text-muted mt-4">지출마다 고른 사람끼리 똑같이 나눠 계산해요.</p>
-    </section>
-  );
-}
-
 export default function ExpensesPage() {
   const tripId = useTripId();
   const q = useExpenses(tripId);
   const todayDay = useTodayDay();
   const [sheet, setSheet] = useState<SheetState>(null);
-  const [tab, setTab] = useState<"daily" | "settle">("daily");
   const d = q.data;
   const cats = Object.entries(d?.by_category ?? {}).sort((a, b) => b[1] - a[1]);
   const add = (day: number | null = todayDay) => setSheet({ mode: "add", day });
   return (
     <div className="page space-y-4">
-      <Header eyebrow="함께 쓴 돈" title="여행 가계부" help="expenses" sub="매일 쓴 돈을 기록하고 마지막에 깔끔하게 정산해요"
-        right={<button className="btn btn-primary" onClick={() => add()}><Icon name="plus" size={18} />기록</button>} />
+      <Header back="/home" eyebrow="여행 경비" title="여행 가계부" help="expenses" sub="매일 쓴 돈을 기록하고 날짜별로 한눈에 봐요"
+        right={<button className="btn btn-primary press" onClick={() => add()}><Icon name="plus" size={18} />기록</button>} />
       {q.isLoading && <ListSkeleton rows={3} />}
       {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
       {d && (
@@ -321,12 +257,11 @@ export default function ExpensesPage() {
             )}
           </section>
           {d.expenses.length === 0 ? (
-            <EmptyState icon="💸" title="아직 기록이 없어요" body="KTX, 밀면, 카페… 쓴 돈을 그날그날 적어 두면 하루 정리와 정산이 자동으로 돼요."
+            <EmptyState icon="💸" title="아직 기록이 없어요" body="KTX, 밀면, 카페… 쓴 돈을 그날그날 적어 두면 날짜별·분류별로 자동 정리돼요."
               action={<button className="btn btn-primary" onClick={() => add()}>첫 지출 기록</button>} />
           ) : (
             <>
-              <Segmented value={tab} onChange={setTab} options={[{ value: "daily", label: "날짜별" }, { value: "settle", label: "정산" }]} />
-              {tab === "daily" ? <DailyView d={d} onAdd={add} onEdit={(e) => setSheet({ mode: "edit", expense: e })} /> : <SettleView d={d} />}
+              <DailyView d={d} onAdd={add} onEdit={(e) => setSheet({ mode: "edit", expense: e })} />
             </>
           )}
         </>

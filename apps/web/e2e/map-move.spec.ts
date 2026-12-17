@@ -26,8 +26,6 @@ test("지도 이동: 드래그·칩 이동·상세 닫기·더블탭 확대", as
   const p = await ctx.newPage();
   const c = await ctx.newCDPSession(p);
   await p.goto("/");
-  await p.getByLabel("이름", { exact: true }).fill(`지도${Date.now() % 100000}`);
-  await p.getByRole("button", { name: "시작" }).click();
   await p.getByLabel("장소 검색").waitFor();
   await p.waitForTimeout(2500);
 

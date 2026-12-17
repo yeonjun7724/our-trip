@@ -8,8 +8,6 @@ test("지도 핀 끝이 실제 좌표와 일치한다 (오차 ≤ 3px)", async (
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   await page.goto("/");
-  await page.getByLabel("이름", { exact: true }).fill(`핀검사${Date.now() % 10000}`);
-  await page.getByRole("button", { name: "시작" }).click();
   await page.getByLabel("장소 검색").waitFor();
   await page.getByRole("button", { name: "경주", exact: true }).click();
   await page.waitForTimeout(2500);

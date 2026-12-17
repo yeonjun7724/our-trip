@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/services/api";
 import { CATEGORY_LABEL, CITY_COLOR, km, minutes, PREF_LABEL, PREF_STYLE, ago } from "@/services/format";
-import { useItinerary, usePlaces, useTrip, useTripId, useTripMutation } from "@/services/queries";
+import { useItinerary, usePlaces, useTripId, useTripMutation } from "@/services/queries";
 import type { Place, Pref, TransitResult } from "@/services/types";
-import { Avatar, InlineError, Notice, SourceBadge } from "@/components/ui";
+import { InlineError, Notice, SourceBadge } from "@/components/ui";
+import { haptic } from "@/services/haptics";
 import Icon from "@/components/Icon";
 import { toast } from "@/components/Toast";
 import type { RouteFeature } from "@/components/MapView";
@@ -37,9 +38,7 @@ export default function PlaceDetail({ place, onRoute, onStops, onDeleted, autoWa
   const [myPos, setMyPos] = useState<{ lat: number; lon: number } | null>(null);
 
   const vote = useTripMutation((p: Pref | null) => api.post(`/api/places/${place.id}/votes`, { preference: p }),
-    () => toast("내 선호도를 저장했어요"));
-  const trip = useTrip(tripId).data;
-  const midx = Object.fromEntries((trip?.members ?? []).map((m, i) => [m.id, i]));
+    () => toast("저장했어요"));
   const patch = useTripMutation((body: Record<string, unknown>) => api.patch(`/api/places/${place.id}`, { version: place.version, ...body }), () => toast("저장했어요"));
   const del = useTripMutation(() => api.del(`/api/places/${place.id}`), () => { toast("삭제했어요"); onDeleted?.(); });
   const autoLocate = useTripMutation(() => api.post<{ located: unknown[] }>(`/api/trips/${tripId}/places/auto-locate`, { place_ids: [place.id] }),
@@ -82,12 +81,9 @@ export default function PlaceDetail({ place, onRoute, onStops, onDeleted, autoWa
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap gap-1.5 text-xs">
-        {place.provider !== "MANUAL" && place.provider !== "SEED" && <span className="chip bg-sand">{place.provider === "NAVER" ? "네이버 링크" : "카카오 링크"}</span>}
-        {place.both_want && <span className="chip bg-coral text-white">둘 다 가고 싶어</span>}
-      </div>
-      <p className="text-xs text-muted -mt-3">
-        {place.created_by ?? "?"} 등록{place.updated_by && place.updated_by !== place.created_by ? ` · ${place.updated_by} 수정` : ""} · {ago(place.updated_at)}
+      <p className="text-xs text-muted flex items-center gap-1.5 flex-wrap">
+        {place.provider !== "MANUAL" && place.provider !== "SEED" && <span className="chip bg-sand text-navy-soft">{place.provider === "NAVER" ? "네이버 링크" : place.provider === "KAKAO" ? "카카오 링크" : "추천 명소"}</span>}
+        <span>{ago(place.updated_at)} 수정</span>
       </p>
 
       <div className="grid grid-cols-4 gap-2">
@@ -107,20 +103,12 @@ export default function PlaceDetail({ place, onRoute, onStops, onDeleted, autoWa
       </div>
 
       <section>
-        <h3 className="text-[17px] font-bold tracking-[-0.02em] mb-3">우리 선호도</h3>
-        <div className="grid grid-cols-2 gap-2">
-          {place.votes.filter((v) => v.preference || v.is_me).map((v) => (
-            <div key={v.member_id} className="card px-3 py-2">
-              <p className="text-xs text-muted flex items-center gap-1.5"><Avatar name={v.nickname} index={midx[v.member_id] ?? 0} size={18} />{v.nickname}{v.is_me ? " (나)" : ""}</p>
-              <p className="font-semibold text-sm">{v.preference ? PREF_LABEL[v.preference] : "아직 안 골랐어요"}</p>
-            </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-4 gap-1.5 mt-2" role="radiogroup" aria-label="내 선호도">
+        <h3 className="text-[17px] font-bold tracking-[-0.02em] mb-3">얼마나 가고 싶어요?</h3>
+        <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="가고 싶은 정도">
           {(["MUST", "GOOD", "MAYBE", "SKIP"] as Pref[]).map((p) => (
             <button key={p} role="radio" aria-checked={place.my_vote === p}
               className={`min-h-14 rounded-2xl text-[12px] font-semibold border flex flex-col items-center justify-center gap-0.5 transition-colors ${place.my_vote === p ? PREF_STYLE[p] + " border-transparent" : "bg-paper border-line"}`}
-              onClick={() => vote.mutate(place.my_vote === p ? null : p)}>
+              onClick={() => { haptic("select"); vote.mutate(place.my_vote === p ? null : p); }}>
               <span className={`text-lg leading-none ${place.my_vote === p ? "pop" : ""}`}>{({ MUST: "😍", GOOD: "🙂", MAYBE: "🤔", SKIP: "🙅" } as const)[p]}</span>{PREF_LABEL[p]}</button>
           ))}
         </div>
@@ -209,7 +197,7 @@ export default function PlaceDetail({ place, onRoute, onStops, onDeleted, autoWa
         </section>
       )}
 
-      <Comments placeId={place.id} memberIdx={midx} />
+      <Comments placeId={place.id} />
 
       <section>
         <h3 className="text-[17px] font-bold tracking-[-0.02em] mb-3">여행 메모</h3>
@@ -248,7 +236,7 @@ export function PlaceTitle({ place }: { place: Place }) {
         {({ ATTRACTION: "🏞️", CAFE: "☕", FOOD: "🍜", LODGING: "🛏️", SHOPPING: "🛍️", STATION: "🚉" } as Record<string, string>)[place.category] ?? "📍"}
       </span>
       <span className="min-w-0 flex flex-col">
-        <span className="truncate text-[19px] leading-tight">{place.name}{place.both_want ? " 💕" : ""}</span>
+        <span className="truncate text-[19px] leading-tight">{place.name}{place.my_vote === "MUST" ? " 😍" : ""}</span>
         <span className="text-[12px] font-semibold text-muted">{place.city_label} · {CATEGORY_LABEL[place.category] ?? place.category}</span>
       </span>
       <HelpButton page="place" className="ml-auto" />

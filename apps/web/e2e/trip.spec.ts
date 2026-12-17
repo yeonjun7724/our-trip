@@ -12,20 +12,19 @@ async function noHorizontalScroll(page: Page) {
   expect(sw, "page must not scroll horizontally").toBeLessThanOrEqual(iw + 1);
 }
 
-async function enter(page: Page, name: string) {
+/** No login, no name: opening the URL lands straight on the map. */
+async function enter(page: Page) {
   await page.goto("/");
-  await expect(page.getByText("누구세요?")).toBeVisible();
-  await page.getByLabel("이름", { exact: true }).fill(name);
-  await page.getByRole("button", { name: "시작" }).click();
   await expect(page.getByLabel("장소 검색")).toBeVisible();
+  await expect(page.getByLabel("이름", { exact: true })).toHaveCount(0);
 }
 
-test("방 만들기 없이 지도에서 바로: 이름 선택 → 지도 탭으로 장소 추가 → 함께 투표·일정", async ({ browser }) => {
+test("로그인 없이 지도에서 바로: 지도 탭으로 장소 추가 → 다른 기기에서 고르기 → 길찾기·일정", async ({ browser }) => {
   test.setTimeout(150_000);
   const stamp = Date.now().toString().slice(-5);
   const owner = await newPhone(browser);
   const p = owner.page;
-  await enter(p, `연준${stamp}`);
+  await enter(p);
   await noHorizontalScroll(p);
 
   // tap the map -> add a place right there
@@ -44,17 +43,19 @@ test("방 만들기 없이 지도에서 바로: 이름 선택 → 지도 탭으�
   await expect(p.getByText("직접 입력").first()).toBeVisible();
   await p.keyboard.press("Escape");
 
-  // partner opens the same URL, picks a new name, sees and votes
+  // a second phone opens the same URL, sees the place as 꼭 갈 곳 and changes how much we want it
   const gf = await newPhone(browser);
   const g = gf.page;
-  await enter(g, `민수${stamp}`);
+  await enter(g);
   await g.goto("/wishlist");
+  await g.getByRole("tab", { name: /꼭 갈 곳/ }).click();
   await g.getByText(spot).click();
+  await expect(g.getByRole("radio", { name: "꼭 가고 싶어" })).toHaveAttribute("aria-checked", "true");
   await g.getByRole("radio", { name: "가면 좋아" }).click();
-  await expect(g.getByText("둘 다 가고 싶어").first()).toBeVisible();
+  await expect(g.getByRole("radio", { name: "가면 좋아" })).toHaveAttribute("aria-checked", "true");
   await g.keyboard.press("Escape");
 
-  // partner adds via Naver share text
+  // second phone adds via Naver share text
   await g.goto("/places/new");
   await g.getByLabel("공유 링크 / 공유 문구").fill(`[네이버 지도]\n해리단길${stamp}\n부산 해운대구 우동\nhttps://map.naver.com/p/entry/place/1234567`);
   await g.getByRole("button", { name: "링크 확인" }).click();
@@ -78,17 +79,10 @@ test("방 만들기 없이 지도에서 바로: 이름 선택 → 지도 탭으�
   await expect(p.getByText(/도보 \d+m/).first()).toBeVisible({ timeout: 30_000 });
   await p.screenshot({ path: "e2e-results/map-sheet-390.png" });
 
-  // a returning device picks the existing name (no duplicate member)
-  const again = await newPhone(browser);
-  await again.page.goto("/");
-  await again.page.getByRole("button", { name: `민수${stamp}` }).click();
-  await expect(again.page.getByLabel("장소 검색")).toBeVisible();
-
-  // itinerary: partner checks the place visited after owner schedules it
   await g.goto("/itinerary");
   await expect(g.getByRole("heading", { name: /미배정 장소/ })).toBeVisible();
 
-  await owner.ctx.close(); await gf.ctx.close(); await again.ctx.close();
+  await owner.ctx.close(); await gf.ctx.close();
 });
 
 const WIDTHS = [360, 375, 390, 430, 768, 1280];
@@ -96,9 +90,9 @@ for (const w of WIDTHS) {
   test(`반응형 ${w}px: 주요 화면 가로 스크롤 없음`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: w, height: w < 700 ? 800 : 900 }, isMobile: w < 700, hasTouch: w < 700 });
     const page = await ctx.newPage();
-    await enter(page, `폭${w}`);
+    await enter(page);
     await noHorizontalScroll(page);
-    for (const path of ["/", "/home", "/wishlist", "/itinerary", "/transit", "/transit?tab=stops", "/transit?tab=pass", "/places/new", "/settings"]) {
+    for (const path of ["/", "/home", "/wishlist", "/itinerary", "/transit", "/transit?tab=stops", "/transit?tab=pass", "/places/new", "/settings", "/expenses", "/checklist"]) {
       await page.goto(path);
       await page.waitForLoadState("domcontentloaded");
       await page.waitForTimeout(900);

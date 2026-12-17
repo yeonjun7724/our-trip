@@ -53,9 +53,9 @@ def test_invite_join_separate_sessions_and_access_control(client, client2, app):
         assert c3.get(f"/api/trips/{t['id']}").status_code == 404
         assert c3.get(f"/api/trips/{t['id']}/places").status_code == 404
         assert client.get(f"/api/trips/{other['id']}").status_code == 404
-    # anonymous
+    # anonymous: the shared traveller belongs to the default trip, not this one
     with TestClient(app) as anon:
-        assert anon.get(f"/api/trips/{t['id']}").status_code == 401
+        assert anon.get(f"/api/trips/{t['id']}").status_code == 404
 
 
 def test_invite_single_use_revoke_and_preview(client, client2, app):
@@ -93,8 +93,10 @@ def test_rejoin_existing_member_on_new_device(client, client2, app):
 def test_recovery_key_and_logout(client, app):
     from fastapi.testclient import TestClient
     data = make_trip(client)
+    member_id = client.get("/api/me").json()["member"]["id"]
     client.post("/api/logout")
-    assert client.get("/api/me").json()["authenticated"] is False
+    # no login: after logout the device falls back to the shared traveller of the default trip
+    assert client.get("/api/me").json()["member"]["id"] != member_id
     with TestClient(app) as c:
         assert c.post("/api/trips/recover", json={"trip_id": data["trip"]["id"], "recovery_key": "wrong-key-xxxx"}).status_code == 404
         r = c.post("/api/trips/recover", json={"trip_id": data["trip"]["id"], "recovery_key": data["recovery_key"]})

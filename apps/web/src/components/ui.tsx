@@ -2,7 +2,9 @@ import HelpButton, { type HelpKey } from "./Help";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import { ApiError } from "@/services/api";
+import { haptic } from "@/services/haptics";
 import { PROVIDER_LABEL, STATUS_LABEL, ago } from "@/services/format";
 import type { DataStatus } from "@/services/types";
 
@@ -80,11 +82,16 @@ export function Sheet({ open, onClose, title, children, tall = false, backdrop =
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+  useEffect(() => {
+    if (!open || !backdrop) return;
+    document.body.classList.add("sheet-lock");
+    return () => document.body.classList.remove("sheet-lock");
+  }, [open, backdrop]);
   if (!open) return null;
   const end = () => {
     if (startY.current === null) return;
-    if (drag < -50) setSnap("full");
-    else if (drag > 70) { if (snap === "full" && !tall) setSnap("half"); else onClose(); }
+    if (drag < -50) { if (snap !== "full") haptic("tap"); setSnap("full"); }
+    else if (drag > 70) { haptic("tap"); if (snap === "full" && !tall) setSnap("half"); else onClose(); }
     startY.current = null;
     setDrag(0);
   };
@@ -97,7 +104,7 @@ export function Sheet({ open, onClose, title, children, tall = false, backdrop =
     <div className="fixed inset-0 z-40 flex flex-col justify-end pointer-events-none" role="dialog" aria-modal={backdrop}>
       {backdrop && <button className="absolute inset-0 bg-black/45 fade-in pointer-events-auto" aria-label="닫기" onClick={onClose} />}
       <div
-        className="sheet-in pointer-events-auto relative bg-paper rounded-t-[24px] w-full max-w-[640px] mx-auto flex flex-col"
+        className="sheet-in pointer-events-auto relative bg-paper rounded-t-[28px] shadow-sheet w-full max-w-[640px] mx-auto flex flex-col"
         style={{
           height: snap === "full" ? "92dvh" : "58dvh",
           transform: drag ? `translateY(${Math.max(drag, -80)}px)` : undefined,
@@ -163,7 +170,13 @@ export function Segmented<T extends string>({ value, options, onChange, size = "
 }
 
 /** Large title that collapses into a sticky, blurred compact bar on scroll (iOS pattern). */
-export function Header({ title, sub, right, eyebrow, help }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; eyebrow?: ReactNode; help?: HelpKey }) {
+export function Header({ title, sub, right, eyebrow, help, back }: {
+  title: ReactNode; sub?: ReactNode; right?: ReactNode; eyebrow?: ReactNode; help?: HelpKey;
+  /** show a back arrow (sub-screens like 가계부·준비물·설정); goes back, or to the fallback path when opened directly */
+  back?: string;
+}) {
+  const nav = useNavigate();
+  const goBack = () => { haptic("tap"); if (window.history.state?.idx > 0) nav(-1); else nav(back!, { replace: true }); };
   const [compact, setCompact] = useState(false);
   useEffect(() => {
     // scroll position, not IntersectionObserver: the page entrance animation made the observer misfire at the top
@@ -176,10 +189,17 @@ export function Header({ title, sub, right, eyebrow, help }: { title: ReactNode;
     <>
       <div className={`fixed top-0 inset-x-0 z-20 glass transition-all duration-200 ${compact ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2 pointer-events-none"}`}
         style={{ paddingTop: "var(--sat)" }} aria-hidden={!compact}>
-        <div className="max-w-[640px] mx-auto h-12 px-4 flex items-center gap-2">
+        <div className="max-w-[640px] mx-auto h-12 px-2 flex items-center gap-2">
+          {back ? <button className="tap rounded-full flex items-center justify-center active:bg-line" onClick={goBack} aria-label="뒤로"><Icon name="chevronL" size={24} /></button> : <span className="w-11" />}
           <p className="flex-1 text-center font-bold tracking-[-0.02em] truncate">{title}</p>
+          <span className="w-11" />
         </div>
       </div>
+      {back && (
+        <button className="tap -ml-3 -mb-2 rounded-full flex items-center justify-center text-navy active:bg-line" onClick={goBack} aria-label="뒤로">
+          <Icon name="chevronL" size={26} />
+        </button>
+      )}
       <header className="flex items-end gap-3 mb-5 pt-4">
         <div className="flex-1 min-w-0">
           {eyebrow && <p className="eyebrow mb-1">{eyebrow}</p>}

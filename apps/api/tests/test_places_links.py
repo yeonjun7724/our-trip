@@ -110,7 +110,15 @@ async def test_invalid_links():
     assert r["valid"] is False and r["reason"] == "UNSUPPORTED_HOST"
 
 
-def test_links_endpoint_requires_session(app):
+def test_links_endpoint_requires_session_only_with_access_code(app, monkeypatch):
     from fastapi.testclient import TestClient
+    from app.config import get_settings
     with TestClient(app) as c:
-        assert c.post("/api/links/validate", json={"text": "https://place.map.kakao.com/1"}).status_code == 401
+        assert c.post("/api/links/validate", json={"text": "https://place.map.kakao.com/1"}).status_code == 200
+        monkeypatch.setenv("ACCESS_CODE", "busan2026")
+        get_settings.cache_clear()
+        try:
+            assert c.post("/api/links/validate", json={"text": "https://place.map.kakao.com/1"}).status_code == 401
+        finally:
+            monkeypatch.delenv("ACCESS_CODE")
+            get_settings.cache_clear()

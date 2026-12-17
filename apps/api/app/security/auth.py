@@ -57,14 +57,30 @@ def end_session(db: Session, request: Request, response: Response) -> None:
     response.delete_cookie(COOKIE, path="/")
 
 
+def shared_member(db: Session) -> TripMember:
+    """The one traveller everyone acts as: the app has no login and no per-person identity.
+    Existing data keeps working because the oldest member of the default trip is reused."""
+    from ..api.trips import _default_trip  # late import: api.trips imports this module
+
+    trip = _default_trip(db)
+    if trip.members:
+        return min(trip.members, key=lambda m: m.created_at)
+    member = TripMember(trip_id=trip.id, nickname="우리", role="OWNER")
+    db.add(member)
+    db.commit()
+    return member
+
+
 def optional_member(request: Request, db: Session = Depends(get_db)) -> TripMember | None:
     token = request.cookies.get(COOKIE)
-    if not token:
+    if token:
+        sess = db.scalar(select(MemberSession).where(MemberSession.token_hash == hash_token(token)))
+        if sess and not sess.revoked_at and aware(sess.expires_at) >= utcnow():
+            return sess.member
+    # No login: without a valid session everyone is the shared traveller, unless an access code guards the app.
+    if get_settings().access_code:
         return None
-    sess = db.scalar(select(MemberSession).where(MemberSession.token_hash == hash_token(token)))
-    if not sess or sess.revoked_at or aware(sess.expires_at) < utcnow():
-        return None
-    return sess.member
+    return shared_member(db)
 
 
 def current_member(member: TripMember | None = Depends(optional_member)) -> TripMember:

@@ -388,6 +388,10 @@ def bootstrap(body: BootstrapIn, response: Response, db: Session = Depends(get_d
         member = db.get(TripMember, body.member_id)
         if member is None or member.trip_id != trip.id:
             raise AppError(404, "MEMBER_NOT_FOUND", "참여자를 찾을 수 없어요.")
+    elif not (body.nickname or "").strip():
+        # access-code entry: no names, everyone is the shared traveller
+        from ..security.auth import shared_member
+        member = shared_member(db)
     else:
         name = (body.nickname or "").strip()
         if not name:

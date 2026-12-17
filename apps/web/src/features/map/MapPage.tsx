@@ -1,13 +1,15 @@
 import HelpButton from "@/components/Help";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import MapView, { type MapMarker, type RouteFeature } from "@/components/MapView";
 import Icon from "@/components/Icon";
-import { Avatar, Sheet } from "@/components/ui";
+import { Sheet } from "@/components/ui";
+import { useAddPlaceSheet } from "@/components/AddPlaceSheet";
 import { api, qs } from "@/services/api";
+import { haptic } from "@/services/haptics";
 import { CATEGORY_ICON, CATEGORY_LABEL, CITY_COLOR, CITY_LABEL, PREF_SHORT } from "@/services/format";
-import { useItinerary, usePlaces, useTrip, useTripId } from "@/services/queries";
+import { useItinerary, usePlaces, useTripId } from "@/services/queries";
 import type { City, Place, Stop } from "@/services/types";
 import { useMapUi } from "@/store/ui";
 import PlaceDetail, { PlaceTitle } from "@/features/places/PlaceDetail";
@@ -23,8 +25,8 @@ export default function MapPage() {
   const tripId = useTripId();
   const places = usePlaces(tripId);
   const it = useItinerary(tripId);
-  const trip = useTrip(tripId).data;
   const ui = useMapUi();
+  const add = useAddPlaceSheet();
   const [params] = useSearchParams();
   const [routes, setRoutes] = useState<RouteFeature[]>([]);
   const [stops, setStops] = useState<Stop[]>([]);
@@ -40,8 +42,6 @@ export default function MapPage() {
   const [cardsMin, setCardsMin] = useState(false);
   const carousel = useRef<HTMLDivElement>(null);
 
-  const memberIdx = useMemo(() => Object.fromEntries((trip?.members ?? []).map((m, i) => [m.id, i])), [trip]);
-
   const order = useMemo(() => {
     const m: Record<string, { day: number; n: number; visited: boolean }> = {};
     it.data?.days.forEach((d) => {
@@ -55,15 +55,13 @@ export default function MapPage() {
     if (ui.city !== "all" && p.city !== ui.city) return false;
     if (ui.day !== "all" && order[p.id]?.day !== ui.day) return false;
     if (ui.category !== "all" && p.category !== ui.category) return false;
-    if (ui.creator === "me" && !p.created_by_me) return false;
-    if (ui.creator === "partner" && (p.created_by_me || !p.created_by_id)) return false;
     if (ui.scheduled === "yes" && !order[p.id]) return false;
     if (ui.scheduled === "no" && order[p.id]) return false;
     if (ui.hideVisited && order[p.id]?.visited) return false;
     return true;
   }).sort((a, b) => ui.day !== "all"
     ? (order[a.id]?.n ?? 99) - (order[b.id]?.n ?? 99)
-    : Number(b.both_want) - Number(a.both_want) || b.priority_score - a.priority_score), [places.data, ui, order]);
+    : Number(b.my_vote === "MUST") - Number(a.my_vote === "MUST") || b.priority_score - a.priority_score), [places.data, ui, order]);
 
   const selected = places.data?.find((p) => p.id === ui.selectedPlaceId) ?? null;
   const dayObj = ui.day !== "all" ? it.data?.days.find((d) => d.day_number === ui.day) : undefined;
@@ -77,6 +75,7 @@ export default function MapPage() {
   const ambient = useNearby(center?.lat, center?.lon, 500, ui.showStops && !detailOpen);
 
   const select = (p: Place, open = false) => {
+    haptic("tap");
     setCardsMin(false);
     ui.set({ selectedPlaceId: p.id });
     setRoutes([]); setStops([]);
@@ -101,7 +100,7 @@ export default function MapPage() {
       id: p.id, lat: p.latitude!, lon: p.longitude!, label: p.name, icon: CATEGORY_ICON[p.category] ?? "📍",
       color: CITY_COLOR[p.city], kind: "place", selected: p.id === ui.selectedPlaceId,
       badge: order[p.id] ? (ui.day !== "all" ? String(order[p.id].n) : `${order[p.id].day}·${order[p.id].n}`) : null,
-      heart: p.both_want, done: order[p.id]?.visited,
+      heart: p.my_vote === "MUST", done: order[p.id]?.visited,
     }));
     const st = detailOpen ? stops : ui.showStops ? ambient.data?.stops ?? [] : [];
     st.forEach((s) => m.push({ id: s.key, lat: s.lat, lon: s.lon, icon: STOP_STYLE[s.kind].icon, color: STOP_STYLE[s.kind].color, kind: "stop", label: s.name ?? "" }));
@@ -123,7 +122,7 @@ export default function MapPage() {
   const matches = q.trim() ? (places.data ?? []).filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 6) : [];
   const days = it.data?.days ?? [];
   const noLoc = visible.filter((p) => !p.has_location).length;
-  const activeFilters = [ui.category !== "all", ui.creator !== "all", ui.scheduled !== "all", ui.hideVisited].filter(Boolean).length;
+  const activeFilters = [ui.category !== "all", ui.scheduled !== "all", ui.hideVisited].filter(Boolean).length;
   const cardsVisible = !detailOpen && !quick && !searchOpen;
 
   return (
@@ -179,9 +178,9 @@ export default function MapPage() {
             )}
           </div>
           <div className="glass shadow-float rounded-[18px] w-[52px] h-[52px] flex items-center justify-center shrink-0"><HelpButton page="map" /></div>
-          <Link to="/home" className="glass shadow-float rounded-[18px] w-[52px] h-[52px] flex items-center justify-center shrink-0" aria-label="여행 요약">
-            {trip?.members.find((m) => m.is_me) ? <Avatar name={trip.members.find((m) => m.is_me)!.nickname} index={memberIdx[trip.members.find((m) => m.is_me)!.id]} size={30} /> : <Icon name="home" />}
-          </Link>
+          <button onClick={add.open} className="bg-coral text-white shadow-float rounded-[18px] w-[52px] h-[52px] flex items-center justify-center shrink-0 press active:bg-coral-ink" aria-label="장소 추가">
+            <Icon name="plus" size={24} stroke={2.6} />
+          </button>
         </div>
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto mt-2 max-w-[640px] mx-auto pb-1">
           {(["all", "busan", "gyeongju", "pohang"] as (City | "all")[]).map((c) => (
@@ -242,16 +241,14 @@ export default function MapPage() {
                     <div className="flex gap-3">
                       <span className="w-12 h-12 rounded-[14px] flex items-center justify-center text-xl shrink-0" style={{ background: CITY_COLOR[p.city] + "22" }}>{CATEGORY_ICON[p.category]}</span>
                       <span className="flex-1 min-w-0">
-                        <span className="flex items-center gap-1"><b className="truncate text-[16px] font-semibold">{p.name}</b>{p.both_want && <span aria-label="둘 다 원함">💕</span>}</span>
+                        <span className="flex items-center gap-1"><b className="truncate text-[16px] font-semibold">{p.name}</b></span>
                         <span className="text-[13px] text-muted block mt-0.5">{p.city_label} · {CATEGORY_LABEL[p.category]}{o ? ` · DAY ${o.day} #${o.n}` : ""}{o?.visited ? " · 방문 ✓" : ""}{!p.has_location ? " · 위치 미정" : ""}</span>
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 mt-2">
-                      {p.votes.filter((v) => v.preference || v.is_me).slice(0, 4).map((v) => (
-                        <span key={v.member_id} className="flex items-center gap-1 text-xs bg-sand rounded-full pl-0.5 pr-2 py-0.5">
-                          <Avatar name={v.nickname} index={memberIdx[v.member_id] ?? 0} size={18} />{v.preference ? `${PREF_EMOJI[v.preference]} ${PREF_SHORT[v.preference]}` : "–"}
-                        </span>
-                      ))}
+                      {p.my_vote && (
+                        <span className={`chip ${p.my_vote === "MUST" ? "bg-sunset-soft text-sunset" : "bg-sand text-navy-soft"}`}>{PREF_EMOJI[p.my_vote]} {PREF_SHORT[p.my_vote]}</span>
+                      )}
                       <span className="ml-auto text-xs font-semibold text-coral flex items-center">{sel ? "자세히" : "보기"}<Icon name="chevronR" size={14} /></span>
                     </div>
                     {p.has_location && (
@@ -283,15 +280,15 @@ export default function MapPage() {
       <Sheet open={filtersOpen} onClose={() => setFiltersOpen(false)} title="지도 필터">
         <div className="space-y-4">
           <FilterRow label="분류" value={ui.category} onChange={(v) => ui.set({ category: v })} options={[["all", "전체"], ...Object.entries(CATEGORY_LABEL)]} />
-          <FilterRow label="등록자" value={ui.creator} onChange={(v) => ui.set({ creator: v as never })} options={[["all", "모두"], ["me", "내가"], ["partner", "상대가"]]} />
           <FilterRow label="일정" value={ui.scheduled} onChange={(v) => ui.set({ scheduled: v as never })} options={[["all", "모두"], ["yes", "배정됨"], ["no", "미배정"]]} />
           <label className="flex items-center gap-3 min-h-11">
             <input type="checkbox" className="w-5 h-5 accent-coral" checked={ui.hideVisited} onChange={(e) => ui.set({ hideVisited: e.target.checked })} />
             방문 완료한 곳 숨기기
           </label>
-          <button className="btn btn-ghost w-full" onClick={() => ui.set({ category: "all", creator: "all", scheduled: "all", hideVisited: false })}>초기화</button>
+          <button className="btn btn-ghost w-full" onClick={() => ui.set({ category: "all", scheduled: "all", hideVisited: false })}>초기화</button>
         </div>
       </Sheet>
+      {add.sheet}
     </div>
   );
 }

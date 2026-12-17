@@ -54,6 +54,35 @@ function naverish(_prev: maplibregl.StyleSpecification | undefined, next: maplib
   }
   return { ...next, layers };
 }
+/** 부산 도시철도 노선도 (1~4호선 · 동해선 · 부산김해경전철, OSM 노선 — data/seed/fetch_busan_subway.py).
+ * Drawn under the place labels and our own route lines, like the subway layer on 네이버 지도. */
+const SUBWAY_URL = `${import.meta.env.BASE_URL}data/busan-subway.geojson`;
+function addSubway(m: MLMap) {
+  if (m.getSource("subway")) return;
+  const style = m.getStyle();
+  const below = style.layers?.find((l) => l.type === "symbol")?.id; // under every label
+  m.addSource("subway", { type: "geojson", data: SUBWAY_URL });
+  const isLine = ["==", ["get", "kind"], "line"] as maplibregl.FilterSpecification;
+  const isStation = ["==", ["get", "kind"], "station"] as maplibregl.FilterSpecification;
+  const w = (lo: number, hi: number) => ["interpolate", ["linear"], ["zoom"], 10, lo, 15, hi] as maplibregl.ExpressionSpecification;
+  m.addLayer({ id: "subway-casing", type: "line", source: "subway", filter: isLine,
+    paint: { "line-color": "#ffffff", "line-width": w(3, 8), "line-opacity": 0.9 },
+    layout: { "line-cap": "round", "line-join": "round" } }, below);
+  m.addLayer({ id: "subway-line", type: "line", source: "subway", filter: isLine,
+    paint: { "line-color": ["get", "color"], "line-width": w(1.6, 5), "line-opacity": 0.9 },
+    layout: { "line-cap": "round", "line-join": "round" } }, below);
+  m.addLayer({ id: "subway-station", type: "circle", source: "subway", filter: isStation, minzoom: 11.5,
+    paint: { "circle-color": "#ffffff", "circle-stroke-color": ["case", ["get", "transfer"], "#333D4B", ["get", "color"]],
+      "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11.5, 1.5, 15, 2.5],
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 11.5, ["case", ["get", "transfer"], 3.5, 2.5], 15, ["case", ["get", "transfer"], 7, 5]] } }, below);
+  if (style.glyphs) { // the raster fallback has no fonts: lines and dots only
+    m.addLayer({ id: "subway-label", type: "symbol", source: "subway", filter: isStation, minzoom: 13,
+      layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11.5,
+        "text-offset": [0, 1.1], "text-anchor": "top", "text-optional": true },
+      paint: { "text-color": "#333D4B", "text-halo-color": "#ffffff", "text-halo-width": 1.6 } });
+  }
+}
+
 export interface MapMarker {
   id: string; lat: number; lon: number; label?: string; icon: string; color: string;
   kind: "place" | "stop" | "pick" | "station"; dim?: boolean; selected?: boolean;
@@ -103,7 +132,8 @@ export default function MapView({
     if (!el.current) return;
     const m = new maplibregl.Map({
       container: el.current, minZoom: 5, maxZoom: 19, center, zoom, maxPitch: 0, pitchWithRotate: false,
-      dragRotate: false, attributionControl: { compact: true },
+      // rotate like 네이버 지도: two-finger twist on phones, right-drag / ctrl+drag on desktop; snaps back near north
+      dragRotate: true, bearingSnap: 10, attributionControl: { compact: true },
       // Hangul is drawn with the device font — crisp and friendly, and no CJK glyph downloads
       localIdeographFontFamily: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif",
     } as maplibregl.MapOptions);
@@ -117,15 +147,19 @@ export default function MapView({
       // the vector style was rejected (e.g. validation) and nothing is drawn -> plain OSM raster instead of a blank map
       if (!fellBack && !m.getStyle()?.layers?.length) { fellBack = true; m.setStyle(RASTER_STYLE, { diff: false }); }
     });
-    m.touchZoomRotate.disableRotation();
-    m.keyboard.disableRotation();
-    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    m.touchPitch.disable(); // two fingers rotate/zoom only — no accidental tilt
+    // compass only while the map is turned; tapping it points north again
+    const rotated = () => m.getContainer().classList.toggle("map-rotated", Math.abs(m.getBearing()) > 0.5);
+    m.on("rotate", rotated);
+    m.on("rotateend", rotated);
+    m.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: false }), "top-right");
     if (showLocate) {
       m.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }), "top-right");
     }
     // style.load fires as soon as the style is parsed — "load" would wait for the first tiles (slow on mobile networks)
     m.on("style.load", () => {
       if (m.getSource("routes")) return;
+      addSubway(m);
       m.addSource("routes", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       m.addLayer({ id: "route-casing", type: "line", source: "routes", filter: ["!=", ["get", "mode"], "WALK"],
         paint: { "line-color": "#ffffff", "line-width": ["case", ["==", ["get", "mode"], "TRAIN"], 9, 7] },
@@ -164,6 +198,7 @@ export default function MapView({
     };
     m.on("dragstart", (e) => { onGesture(e); if (e.originalEvent) moveRef.current?.(); });
     m.on("zoomstart", onGesture);
+    m.on("rotatestart", onGesture);
     map.current = m;
     (window as unknown as { __otMap?: MLMap }).__otMap = m; // for pin-accuracy checks (E2E)
     return () => { cancelTap(); m.remove(); map.current = null; loaded.current = false; };

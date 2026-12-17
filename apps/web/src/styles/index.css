@@ -27,8 +27,8 @@
 :root {
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
-  --nav-h: 58px;
-  --nav-gap: 0px;
+  --nav-h: 64px;
+  --nav-gap: 10px;
   --shadow-card: none;
 }
 
@@ -87,7 +87,7 @@ select.field { appearance: none; padding-right: 2.5rem;
 @keyframes sk { 0% { background-position: 200% 0 } 100% { background-position: -200% 0 } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none } }
 
-.page { padding: calc(var(--sat) + 12px) 20px calc(var(--nav-h) + var(--sab) + 32px); max-width: 640px; margin: 0 auto; }
+.page { padding: calc(var(--sat) + 12px) 20px calc(var(--nav-h) + var(--nav-gap) + var(--sab) + 28px); max-width: 640px; margin: 0 auto; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { scrollbar-width: none; }
 
@@ -137,7 +137,16 @@ select.field { appearance: none; padding-right: 2.5rem;
   box-shadow: 0 1px 3px rgba(0,0,0,.18); pointer-events: none; }
 .ot-stop { width: 26px; height: 26px; border-radius: 9px; background: #fff; display: flex; align-items: center; justify-content: center; font-size: 14px;
   border: 2px solid currentColor; box-shadow: 0 2px 6px rgba(0,0,0,.3); cursor: pointer; padding: 0; }
-@media (max-width: 640px) { .maplibregl-ctrl-top-right .maplibregl-ctrl-group:first-child { display: none; } }
+/* compass (north reset) only while the map is turned, like 네이버 지도 */
+.maplibregl-ctrl-compass { display: none !important; }
+.map-rotated .maplibregl-ctrl-compass { display: block !important; }
+@media (max-width: 640px) {
+  /* phones pinch to zoom: hide +/- and keep the group just for the compass */
+  .maplibregl-ctrl-top-right .maplibregl-ctrl-group:first-child .maplibregl-ctrl-zoom-in,
+  .maplibregl-ctrl-top-right .maplibregl-ctrl-group:first-child .maplibregl-ctrl-zoom-out { display: none; }
+  .maplibregl-ctrl-top-right .maplibregl-ctrl-group:first-child { display: none; }
+  .map-rotated .maplibregl-ctrl-top-right .maplibregl-ctrl-group:first-child { display: block; border-radius: 999px !important; }
+}
 /* The map owns every touch on it, so a drag never turns into a page scroll or pull-to-refresh. */
 .maplibregl-map, .maplibregl-canvas-container, .ot-pin, .ot-stop { touch-action: none; }
 .map-under-nav { overscroll-behavior: none; }
@@ -172,3 +181,17 @@ select.field { appearance: none; padding-right: 2.5rem;
 .slide-l { animation: slideL .26s cubic-bezier(.2,.8,.2,1); }
 .slide-r { animation: slideR .26s cubic-bezier(.2,.8,.2,1); }
 @media (prefers-reduced-motion: reduce) { .slide-l, .slide-r { animation: none !important } }
+
+/* ---- mobile polish ---- */
+.shadow-nav { box-shadow: 0 10px 30px rgba(25,31,40,.14), 0 2px 6px rgba(25,31,40,.06), inset 0 0 0 1px rgba(255,255,255,.6); }
+.shadow-sheet { box-shadow: 0 -6px 40px rgba(25,31,40,.16); }
+/* App chrome isn't text to copy: no long-press selection/callout on buttons and links. */
+button, a, [role="button"], [role="tab"] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.press { transition: transform .16s cubic-bezier(.2,.8,.2,1), background-color .15s; }
+.press:active { transform: scale(.97); }
+/* Lock the page behind an open sheet so iOS doesn't scroll/bounce it. */
+body.sheet-lock { overflow: hidden; }
+.hero-card { position: relative; overflow: hidden; color: #fff; border-radius: 26px; }
+.hero-card::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(120% 80% at 100% 0%, rgba(255,255,255,.28), transparent 55%); }
+.ring-track { stroke: rgba(255,255,255,.25); }
